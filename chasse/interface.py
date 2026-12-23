@@ -136,7 +136,8 @@ def build_ui(app):
             app.tesseract.set(selected)
     button(config, "…", browse_tesseract, 272, 188, 42, 28, MUTED)
 
-    manual = panel(680, 70, 300, 246, SOFT, RED)
+    # Keep manual controls available to the app without placing their parent.
+    manual = tk.Frame(root, bg=SOFT)
     label(manual, "ⓘ", 14, 10, 26, 30, 22, RED)
     label(manual, "Phorreur · Auto", 46, 10, 230, 28, 17, RED, True)
     label(manual, "Use X/Y only if an unknown clue pauses AUTO.",
@@ -151,16 +152,16 @@ def build_ui(app):
     app.manual_badge = label(manual, "●  Idle", 196, 143, 90, 30, 10, MUTED, True)
 
     app.capture_button = button(root, "▰   Start capture", app.toggle_capture,
-                                680, 330, 300, 48, RED)
+                                680, 90, 300, 48, RED)
     app.go_button = button(root, "▶   Go to start position", app.start,
-                            680, 390, 300, 48, filled=True, state="disabled")
-    button(root, "■   STOP", app.halt, 680, 450, 300, 48, RED)
-    label(root, "Quick stop: Ctrl + Alt + S", 680, 504, 300, 22, 10, MUTED, True)
+                            680, 150, 300, 48, filled=True, state="disabled")
+    button(root, "■   STOP", app.halt, 680, 210, 300, 48, RED)
+    label(root, "Quick stop: Ctrl + Alt + S", 680, 264, 300, 22, 10, MUTED, True)
 
-    log = panel(20, 326, 645, 270)
+    log = panel(20, 326, 960, 270)
     title(log, "Activity log", 580)
     logbox = put(tk.Frame(log, bg=FIELD, highlightthickness=1,
-                          highlightbackground=BORDER), 15, 38, 615, 216)
+                          highlightbackground=BORDER), 15, 38, 930, 216)
     app.text = tk.Text(logbox, wrap="word", state="disabled", bg=FIELD, fg=TEXT,
                        relief="flat", bd=0, padx=6, pady=3, selectbackground=RED,
                        selectforeground=ON_RED)
