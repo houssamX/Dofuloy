@@ -4,3 +4,4 @@
 *.pyc
 ui_state.json
 chasse/calibration.json
+claim_all_zaaps/chat_calibration.json

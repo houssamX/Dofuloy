@@ -3,6 +3,7 @@
 import json
 import queue
 import random
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -23,6 +24,7 @@ MAPS_API_HEADERS = {
 }
 ROUTE_FILE = Path(__file__).with_name("routes.json")
 PROGRESS_FILE = Path(__file__).with_name("progress.json")
+CHAT_CALIBRATION_FILE = Path(__file__).with_name("chat_calibration.json")
 BLACK = "#101216"
 PANEL = "#171A20"
 SOFT = "#20242B"
@@ -336,7 +338,7 @@ class ClaimAllZaapsApp:
             raise ValueError("Hover over the Dofus game window before pressing F8.")
         self.window_handle = hwnd
         self.window_rect = win32gui.GetWindowRect(hwnd)
-        self.chat_marks.clear()
+        self.chat_marks = self._load_chat_marks()
         self.screen_text.set(f"Game window selected · {title}")
         self._update_chat_text()
 
@@ -391,24 +393,60 @@ class ClaimAllZaapsApp:
         if self.map_watcher.running:
             self.capture_text.set(f"Map capture ON · {len(flows)} connection(s) with map data")
 
+    def _load_chat_marks(self):
+        left, top, right, bottom = self.window_rect
+        width, height = right - left, bottom - top
+        try:
+            saved = json.loads(CHAT_CALIBRATION_FILE.read_text(encoding="utf-8"))
+            if saved["window_size"] != [width, height]:
+                return {}
+            marks = {}
+            for name in ("chat_left", "chat_right"):
+                if name not in saved["points"]:
+                    continue
+                x, y = saved["points"][name]
+                if type(x) is not int or type(y) is not int or not (0 <= x < width and 0 <= y < height):
+                    return {}
+                marks[name] = left + x, top + y
+            if len(marks) == 2 and abs(marks["chat_left"][0] - marks["chat_right"][0]) < 12:
+                return {}
+            return marks
+        except (OSError, KeyError, TypeError, ValueError):
+            return {}
+
+    def _save_chat_marks(self, marks):
+        left, top, right, bottom = self.window_rect
+        saved = {
+            "window_size": [right - left, bottom - top],
+            "points": {name: [x - left, y - top] for name, (x, y) in marks.items()},
+        }
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=CHAT_CALIBRATION_FILE.parent, delete=False
+        ) as temp:
+            temp_path = Path(temp.name)
+        try:
+            temp_path.write_text(json.dumps(saved, indent=2), encoding="utf-8")
+            temp_path.replace(CHAT_CALIBRATION_FILE)
+        finally:
+            temp_path.unlink(missing_ok=True)
+
     def calibrate(self, point_name):
+        if self.worker and self.worker.is_alive():
+            raise ValueError("Stop the route before recalibrating the chat.")
         x, y = pg.position()
         if point_name == "window":
             hwnd = win32gui.GetAncestor(win32gui.WindowFromPoint((x, y)), 2)
             self._set_window(hwnd)
             return
-        if not self.window_handle:
-            raise ValueError("Select the game window first with F8.")
+        self.check_window()
         left, top, right, bottom = self.window_rect
-        if not left <= x < right or not top <= y < bottom:
+        if not (left <= x < right and top <= y < bottom):
             raise ValueError("Put the pointer inside the selected game window.")
-        self.chat_marks[point_name] = (x, y)
-        if {"chat_left", "chat_right"} <= set(self.chat_marks):
-            a, b = self.chat_marks["chat_left"], self.chat_marks["chat_right"]
-            if abs(a[0] - b[0]) < 12:
-                del self.chat_marks[point_name]
-                self._update_chat_text()
-                raise ValueError("F9 and F10 must mark opposite ends of the chat input.")
+        marks = {**self.chat_marks, point_name: (x, y)}
+        if len(marks) == 2 and abs(marks["chat_left"][0] - marks["chat_right"][0]) < 12:
+            raise ValueError("F9 and F10 must mark opposite ends of the chat input.")
+        self._save_chat_marks(marks)
+        self.chat_marks = marks
         self._update_chat_text()
 
     def _update_chat_text(self):
@@ -468,36 +506,53 @@ class ClaimAllZaapsApp:
             pg.moveTo(x, y, _pause=False)
             time.sleep(duration / steps)
 
-    def send_travel(self, x, y):
-        self.focus_game()
-        first, second = self.chat_marks["chat_left"], self.chat_marks["chat_right"]
-        left, right = sorted((first[0], second[0]))
-        top, bottom = sorted((first[1], second[1]))
-        if right - left < 12:
-            raise ValueError("F9 and F10 need to be at least 12 pixels apart.")
-        target = (random.randint(left + 4, right - 4),
-                  random.randint(top + min(2, (bottom-top)//2),
-                                 bottom - min(2, (bottom-top)//2)))
-        self.move_mouse_smoothly(target)
+    def _check_chat_focus(self):
+        self.check_window()
         if self.stopping.is_set():
-            raise InterruptedError("Stopped before chat click")
+            raise InterruptedError("Stopped before sending the chat command")
+        if self.skip_requested.is_set():
+            raise SkipCurrentRoute()
         if win32gui.GetForegroundWindow() != self.window_handle:
-            raise RuntimeError("Dofus lost focus before the chat click.")
-        pg.click()
-        self.delay(0.3, 0.7)
-        self.focus_game()
+            raise RuntimeError("Dofus lost focus before the chat command was sent.")
+
+    def send_travel(self, x, y):
+        first, second = self.chat_marks["chat_left"], self.chat_marks["chat_right"]
+        target = ((first[0] + second[0]) // 2, (first[1] + second[1]) // 2)
         command = f"/travel {x} {y}"
+        self.focus_game()
+        self.move_mouse_smoothly(target)
+        self._check_chat_focus()
+        hwnd = win32gui.WindowFromPoint(target)
+        if win32gui.GetAncestor(hwnd, 2) != self.window_handle:
+            raise RuntimeError("The calibrated chat point is covered by another window.")
+        pg.click(*target)
+        self.delay(0.3, 0.7)
+        self._check_chat_focus()
         pyperclip.copy(command)
         if pyperclip.paste() != command:
             raise RuntimeError("Clipboard did not retain the travel command.")
-        if self.stopping.is_set():
-            raise InterruptedError("Stopped before paste")
-        pg.hotkey("ctrl", "a")
-        pg.hotkey("ctrl", "v")
-        time.sleep(random.uniform(0.5, 1.0))
+
+        for key in ("a", "v"):
+            self._wait_until_resumed()
+            self._check_chat_focus()
+            pg.keyDown("ctrl")
+            try:
+                self.stopping.wait(0.08)
+                self._check_chat_focus()
+                if key == "v" and pyperclip.paste() != command:
+                    raise RuntimeError("Clipboard changed before the travel command was pasted.")
+                pg.press(key)
+                self.stopping.wait(0.08)
+            finally:
+                pg.keyUp("ctrl")
+            self.delay(0.12, 0.12)
+
+        self.delay(0.5, 1.0)
+        self._check_chat_focus()
+        sent_at = time.monotonic()
         pg.press("enter")
         self.events.put(("log", f"TRAVEL {x} {y}"))
-        return time.monotonic()
+        return sent_at
 
     def start(self):
         if self.worker and self.worker.is_alive():

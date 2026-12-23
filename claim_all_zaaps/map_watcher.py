@@ -8,6 +8,16 @@ import win32process
 from scapy.all import AsyncSniffer, TCP, IP, IPv6, Raw
 
 
+# MapCurrentEvent and MapComplementaryInformationEvent for both client builds.
+# See THIRD_PARTY_NOTICES.md for the 3.8.4.9 protocol reference.
+MAP_EVENTS = {
+    "jow": ("entered", 1),
+    "jnj": ("map", 10),
+    "csaf": ("entered", 1),
+    "crzr": ("map", 11),
+}
+
+
 class DecodeError(ValueError):
     pass
 
@@ -257,20 +267,19 @@ class MapWatcher:
                 stream = self.streams.setdefault(key, _TCPStream())
                 messages = stream.feed(int(tcp.seq), payload)
                 for alias, body in messages:
-                    if alias not in ("jow", "jnj"):
+                    event = MAP_EVENTS.get(alias)
+                    if event is None:
                         continue
+                    state_key, id_field = event
+                    map_id = _one(_fields(body), id_field, 0)
+                    if not map_id:
+                        raise DecodeError(f"Missing map ID in {alias}")
                     state = self.states.setdefault(flow, {
                         "map": None, "map_at": 0.0,
                         "entered": None, "entered_at": 0.0,
                     })
-                    fields = _fields(body)
-                    now = time.monotonic()
-                    if alias == "jow":
-                        state["entered"] = _one(fields, 1, 0)
-                        state["entered_at"] = now
-                    else:
-                        state["map"] = _one(fields, 10, 0)
-                        state["map_at"] = now
+                    state[state_key] = map_id
+                    state[f"{state_key}_at"] = time.monotonic()
                     self.notify("map", flow)
         except Exception as error:
             self.notify("status", f"Map packet read error: {error}")
