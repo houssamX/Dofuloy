@@ -1,0 +1,6 @@
+.venv/
+**/logs/
+**/__pycache__/
+*.pyc
+ui_state.json
+chasse/calibration.json
