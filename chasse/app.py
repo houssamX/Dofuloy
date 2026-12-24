@@ -106,6 +106,7 @@ class App:
         self.manual_flow = None
         self.active_flow = None
         self.sniffer = None
+        self.capture_generation = 0
         self.hwnd = None
         self.rect = None
         self.points = {}
@@ -360,6 +361,17 @@ class App:
             self.port_time = time.monotonic()
         return {c.laddr.ip for c in game_connections}
 
+    def _reset_capture_state(self):
+        with self.lock:
+            self.capture_generation += 1
+            self.streams.clear()
+            self.states.clear()
+            self.ports.clear()
+            self.seen_aliases.clear()
+            self.fatal = None
+            self.port_time = 0
+        self.flow.set("")
+
     def toggle_capture(self):
         if self.active():
             self.log("Stop the active action before stopping capture.")
@@ -371,13 +383,7 @@ class App:
                 self.log(f"Could not stop capture: {e}")
                 return
             self.sniffer = None
-            with self.lock:
-                self.streams.clear()
-                self.states.clear()
-                self.ports.clear()
-                self.fatal = None
-                self.port_time = 0
-            self.flow.set("")
+            self._reset_capture_state()
             self.capture_button.configure(text="▰   Start capture")
             self.log("Capture OFF.")
             return
@@ -388,12 +394,8 @@ class App:
             if self.sniffer and self.sniffer.running:
                 self.capture_button.configure(text="■   Stop capture")
                 return
-            if self.sniffer:
-                self.sniffer = None
-                with self.lock:
-                    self.streams.clear()
-                    self.states.clear()
-                    self.fatal = None
+            self.sniffer = None
+            self._reset_capture_state()
             if not self.hwnd:
                 windows = []
 
@@ -433,8 +435,10 @@ class App:
                             )
             addresses = self.refresh_ports(force=True)
             interfaces, notice = capture_interfaces(addresses, conf.ifaces.values())
+            generation = self.capture_generation
             self.sniffer = AsyncSniffer(
-                iface=interfaces, filter="tcp port 5555", prn=self.packet, store=False
+                iface=interfaces, filter="tcp port 5555",
+                prn=lambda packet: self._capture_packet(generation, packet), store=False,
             )
             self.sniffer.start()
             self.log(notice)
@@ -446,6 +450,11 @@ class App:
             self.sniffer = None
             self.capture_button.configure(text="▰   Start capture")
             self.log(str(e))
+
+    def _capture_packet(self, generation, packet):
+        with self.lock:
+            if generation == self.capture_generation:
+                self.packet(packet)
 
     def packet(self, p):
         try:
@@ -1104,6 +1113,7 @@ class App:
             except Exception:
                 pass
             self.sniffer = None
+        self._reset_capture_state()
 
     def close(self):
         self.shutdown()
