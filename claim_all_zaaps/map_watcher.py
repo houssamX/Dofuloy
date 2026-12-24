@@ -5,7 +5,10 @@ import time
 
 import psutil
 import win32process
-from scapy.all import AsyncSniffer, TCP, IP, IPv6, Raw
+from scapy.layers.inet import IP, TCP
+from scapy.layers.inet6 import IPv6
+from scapy.packet import Raw
+from scapy.sendrecv import AsyncSniffer
 
 
 # MapCurrentEvent and MapComplementaryInformationEvent for both client builds.

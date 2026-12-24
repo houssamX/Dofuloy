@@ -1,4 +1,5 @@
 import ctypes
+import faulthandler
 import os
 import shutil
 import queue
@@ -650,6 +651,41 @@ def _configure_portable_storage(executable):
     return data / "ui_state.json"
 
 
+def _verify_compiled_build(crash_log):
+    required = (
+        "VERSION", "assets/dofuloy.png", "assets/dofuloy.ico",
+        "chasse/assets/flag.png", "auto_end_round/assets/fin_de_tour_reference.png",
+        "claim_all_zaaps/routes.json",
+    )
+    try:
+        for name in required:
+            if not (ROOT / name).is_file():
+                raise FileNotFoundError(name)
+        from chasse.app import App
+
+        root = tk.Tk()
+        try:
+            root.withdraw()
+            root.geometry("1100x680")
+            errors = []
+            root.report_callback_exception = lambda *error: errors.append(error)
+            panel = tk.Frame(root)
+            panel.pack(fill="both", expand=True)
+            chasse = App(root=root, host=panel, embedded=True)
+            root.deiconify()
+            root.update()
+            if errors:
+                raise errors[0][1]
+            if not chasse.capture_button.winfo_viewable():
+                raise RuntimeError("Chasse did not render its capture controls.")
+        finally:
+            root.destroy()
+    except Exception:
+        traceback.print_exc(file=crash_log)
+        return 1
+    return 0
+
+
 def _clean_previous_update(name):
     try:
         updates.clean_stage(INSTALL_EXE.parent, name)
@@ -660,11 +696,6 @@ def _clean_previous_update(name):
 if __name__ == "__main__":
     args = sys.argv[1:]
     if INSTALL_EXE is not None:
-        if args == ["--verify-build"]:
-            required = ("VERSION", "assets/dofuloy.png", "assets/dofuloy.ico",
-                        "chasse/assets/flag.png",
-                        "auto_end_round/assets/fin_de_tour_reference.png", "claim_all_zaaps/routes.json")
-            sys.exit(0 if all((ROOT / name).is_file() for name in required) else 1)
         if len(args) == 6 and args[0] == "--apply-update":
             try:
                 updates.run_installer(INSTALL_EXE, int(args[1]), args[2], int(args[3]),
@@ -674,6 +705,10 @@ if __name__ == "__main__":
                 sys.exit(1)
             sys.exit(0)
         STATE_PATH = _configure_portable_storage(INSTALL_EXE)
+        crash_log = (STATE_PATH.parent / "crash.log").open("a", encoding="utf-8", buffering=1)
+        faulthandler.enable(crash_log)
+        if args == ["--verify-build"]:
+            sys.exit(_verify_compiled_build(crash_log))
     hub = Hub()
     if INSTALL_EXE is not None and len(args) == 2 and args[0] == "--clean-update":
         hub.root.after(2500, lambda: _clean_previous_update(args[1]))

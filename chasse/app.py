@@ -48,7 +48,10 @@ else:
     )
 import requests, psutil, pyautogui as pg, keyboard, win32gui, win32process
 import pytesseract
-from scapy.all import AsyncSniffer, TCP, IP, IPv6, Raw
+from scapy.layers.inet import IP, TCP
+from scapy.layers.inet6 import IPv6
+from scapy.packet import Raw
+from scapy.sendrecv import AsyncSniffer
 
 API = "https://api.dofusdb.fr"
 API_HEADERS = {
