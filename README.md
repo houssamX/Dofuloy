@@ -2,6 +2,8 @@
 
 Windows tools for treasure hunts, Zaap routes, and LAN controls.
 
+![Dofuloy V1.0.1 dashboard with six tool shortcuts](assets/dofuloy-dashboard.png)
+
 ## Run from source
 
 - [Python 3.11 or newer](https://www.python.org/downloads/) to run from source.
