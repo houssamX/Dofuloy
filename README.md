@@ -15,7 +15,7 @@ Windows tools for treasure hunts, Zaap routes, and LAN controls.
 
 ## Windows releases
 
-Download `Dofuloy-V1.0.3.exe` or a newer executable directly from
+Download `Dofuloy-V1.0.4.exe` or a newer executable directly from
 [GitHub Releases](https://github.com/houssamX/Dofuloy/releases) and open it.
 Npcap and Tesseract are still needed by the features listed above.
 

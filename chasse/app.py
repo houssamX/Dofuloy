@@ -2,8 +2,13 @@
 
 import json, queue, threading, time, traceback, logging, random
 import os
+import sys
 from pathlib import Path
 import tkinter as tk
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from network_capture import capture_interfaces
+
 if __package__:
     from .interface import build_ui, calibrate_from_ui, refresh_ui
     from .chat_input import paste_text
@@ -48,6 +53,7 @@ else:
     )
 import requests, psutil, pyautogui as pg, keyboard, win32gui, win32process
 import pytesseract
+from scapy.config import conf
 from scapy.layers.inet import IP, TCP
 from scapy.layers.inet6 import IPv6
 from scapy.packet import Raw
@@ -334,11 +340,11 @@ class App:
             return
         pid = win32process.GetWindowThreadProcessId(self.hwnd)[1]
         pids = {pid} | {p.pid for p in psutil.Process(pid).children(recursive=True)}
-        ports = {
-            c.laddr.port
-            for c in psutil.net_connections(kind="tcp")
+        game_connections = [
+            c for c in psutil.net_connections(kind="tcp")
             if c.pid in pids and c.raddr and c.raddr.port == 5555
-        }
+        ]
+        ports = {c.laddr.port for c in game_connections}
         with self.lock:
             vanished = self.ports - ports
             for flow in list(self.states):
@@ -352,6 +358,7 @@ class App:
                         self.stop.set()
             self.ports = ports
             self.port_time = time.monotonic()
+        return {c.laddr.ip for c in game_connections}
 
     def toggle_capture(self):
         if self.active():
@@ -424,11 +431,13 @@ class App:
                             self.log(
                                 "Saved chat zone was invalid and was discarded: press F9, then F10."
                             )
-            self.refresh_ports()
+            addresses = self.refresh_ports(force=True)
+            interfaces, notice = capture_interfaces(addresses, conf.ifaces.values())
             self.sniffer = AsyncSniffer(
-                filter="tcp port 5555", prn=self.packet, store=False
+                iface=interfaces, filter="tcp port 5555", prn=self.packet, store=False
             )
             self.sniffer.start()
+            self.log(notice)
             self.capture_button.configure(text="■   Stop capture")
             self.log(
                 "Capture ON. Activate your chasse now, then calibrate Chat corners F9/F10 and VALIDER F12. If already active and no hunt arrives, reconnect while capture stays ON."

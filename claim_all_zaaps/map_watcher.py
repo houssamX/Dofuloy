@@ -5,10 +5,13 @@ import time
 
 import psutil
 import win32process
+from scapy.config import conf
 from scapy.layers.inet import IP, TCP
 from scapy.layers.inet6 import IPv6
 from scapy.packet import Raw
 from scapy.sendrecv import AsyncSniffer
+
+from network_capture import capture_interfaces
 
 
 # MapCurrentEvent and MapComplementaryInformationEvent for both client builds.
@@ -209,15 +212,15 @@ class MapWatcher:
                 process_ids.update(child.pid for child in psutil.Process(pid).children(recursive=True))
             except psutil.Error:
                 pass
-            ports = {
-                connection.laddr.port
-                for connection in psutil.net_connections(kind="tcp")
+            game_connections = [
+                connection for connection in psutil.net_connections(kind="tcp")
                 if connection.pid in process_ids and connection.raddr
                 and connection.raddr.port == 5555
-            }
+            ]
         except Exception as error:
             self.notify("status", f"Could not inspect Dofus connections: {error}")
-            ports = set()
+            game_connections = []
+        ports = {connection.laddr.port for connection in game_connections}
         with self.lock:
             vanished = self.ports - ports
             for flow in list(self.states):
@@ -232,14 +235,18 @@ class MapWatcher:
                             self.streams.pop(key, None)
             self.ports = ports
             self._last_port_scan = time.monotonic()
+        return {connection.laddr.ip for connection in game_connections}
 
     def start(self):
         if self.running:
             return
-        self._refresh_ports(force=True)
-        self.sniffer = AsyncSniffer(filter="tcp port 5555", prn=self._packet, store=False)
+        addresses = self._refresh_ports(force=True)
+        interfaces, notice = capture_interfaces(addresses, conf.ifaces.values())
+        self.sniffer = AsyncSniffer(
+            iface=interfaces, filter="tcp port 5555", prn=self._packet, store=False
+        )
         self.sniffer.start()
-        self.notify("status", "Map capture ON · waiting for a game connection.")
+        self.notify("status", f"Map capture ON · {notice}")
 
     def _packet(self, packet):
         try:
