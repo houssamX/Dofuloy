@@ -11,7 +11,20 @@ Windows tools for treasure hunts, Zaap routes, and LAN controls.
 1. Run `install.bat`.
 2. Run `start.bat` as Administrator.
 
-For the compiled version, download the versioned **Dofuloy** artifact from the successful GitHub Actions build, extract the versioned ZIP, and open `Dofus-Tools.exe` in the extracted folder.
+## Windows releases
+
+Download the latest ZIP from [GitHub Releases](https://github.com/houssamX/dofus/releases),
+extract the whole folder, and open `Dofus-Tools.exe`. Keep the files alongside the
+EXE in that folder.
+
+When a newer release is available, the Windows app shows an **Update** button
+with its version. Click it to download, install, and restart. The app keeps
+your calibration, window settings, and route progress.
+
+For a new release, bump the root `VERSION` file (for example, to `V1.0.1`) and
+push to `main`. GitHub Actions builds the Windows ZIP and publishes that
+version once. The update download uses the public repository and needs no
+GitHub sign-in.
 
 ## Chasse
 

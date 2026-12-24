@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: dofus-release
@@ -59,3 +59,17 @@ jobs:
           name: Dofuloy-${{ steps.app_version.outputs.version }}
           path: Dofuloy-${{ steps.app_version.outputs.version }}.zip
           if-no-files-found: error
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_VERSION: ${{ steps.app_version.outputs.version }}
+        run: |
+          gh release view $env:APP_VERSION --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $env:APP_VERSION already exists. Bump VERSION for the next update."
+            exit 0
+          }
+          gh release create $env:APP_VERSION "Dofuloy-$env:APP_VERSION.zip" `
+            --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA `
+            --title "Dofuloy $env:APP_VERSION" --generate-notes --latest
+          exit $LASTEXITCODE

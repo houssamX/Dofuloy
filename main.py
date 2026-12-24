@@ -1,7 +1,6 @@
 import ctypes
 import queue
 import threading
-import webbrowser
 import sys
 import traceback
 from pathlib import Path
@@ -61,6 +60,7 @@ class Hub:
         self._restoring = True
         self._save_job = None
         self._checking_updates = False
+        self._downloading_update = False
         with Image.open(ROOT / "assets" / "dofuloy.png") as logo:
             logo = logo.crop(logo.getbbox())
             logo.thumbnail((75, 75), Image.Resampling.LANCZOS)
@@ -77,44 +77,80 @@ class Hub:
         self.show_dashboard()
         self.root.after(50, self._finish_restore)
         self.root.bind("<Configure>", self._on_move, add="+")
-        if "__compiled__" not in globals():
+        if "__compiled__" in globals():
             self.root.after(700, self.check_for_updates)
 
+    def _configure_update_buttons(self, **options):
+        for button in self.update_buttons:
+            button.configure(**options)
+
+    def _run_update_task(self, action, finished):
+        results = queue.Queue()
+
+        def work():
+            try:
+                results.put((action(), None))
+            except updates.UpdateError as error:
+                results.put((None, str(error)))
+
+        def poll():
+            try:
+                result, error = results.get_nowait()
+            except queue.Empty:
+                self.root.after(100, poll)
+                return
+            finished(result, error)
+
+        threading.Thread(target=work, daemon=True).start()
+        self.root.after(100, poll)
+
     def check_for_updates(self, manual=False):
-        if self._checking_updates:
+        if self._checking_updates or self._downloading_update:
             return
         self._checking_updates = True
-        self.update_button.configure(text="Checking for updates…", state="disabled")
-        result_queue = queue.Queue()
+        self._configure_update_buttons(text="Checking for updates…", state="disabled")
 
-        def check():
-            try:
-                result_queue.put((updates.latest_update(), None))
-            except updates.UpdateError as error:
-                result_queue.put((None, str(error)))
-
-        def show_result():
-            try:
-                release, error = result_queue.get_nowait()
-            except queue.Empty:
-                self.root.after(150, show_result)
-                return
+        def checked(release, error):
             self._checking_updates = False
-            self.update_button.configure(text="Check for updates", state="normal")
             if release:
-                tag, url = release
-                self.update_button.configure(text=f"Download update · {tag}",
-                                             command=lambda: webbrowser.open(url))
-                if messagebox.askyesno("Update available", f"Dofus Tools {tag} is available.\nOpen the download page?",
-                                       parent=self.root):
-                    webbrowser.open(url)
-            elif manual:
-                messagebox.showinfo("Dofus Tools updates", error or "You have the latest build.",
+                self._show_update_button(release)
+                return
+            self._configure_update_buttons(text="Check for updates", state="normal")
+            if manual:
+                messagebox.showinfo("Dofuloy updates", error or "No newer release is available.",
                                     parent=self.root)
-            elif error:
-                self.update_button.configure(text="Updates · check setup")
 
-        threading.Thread(target=check, daemon=True).start()
+        self._run_update_task(lambda: updates.latest_update(APP_VERSION), checked)
+
+    def _show_update_button(self, release):
+        self._configure_update_buttons(text=f"Update {release.tag}", state="normal",
+                                       command=lambda: self.download_update(release))
+
+    def download_update(self, release):
+        if self._downloading_update:
+            return
+        self._downloading_update = True
+        self._configure_update_buttons(text=f"Downloading {release.tag}…", state="disabled")
+
+        def downloaded(stage, error):
+            self._downloading_update = False
+            if error:
+                self._show_update_button(release)
+                messagebox.showerror("Dofuloy update", error, parent=self.root)
+                return
+            try:
+                updates.start_installer(stage)
+            except updates.UpdateError as launch_error:
+                try:
+                    updates.clean_stage(ROOT, stage.name)
+                except (OSError, updates.UpdateError):
+                    pass
+                self._show_update_button(release)
+                messagebox.showerror("Dofuloy update", str(launch_error), parent=self.root)
+                return
+            self.close()
+
+        self._run_update_task(lambda: updates.prepare_update(ROOT, release), downloaded)
 
     def _style_native_titlebar(self):
         """Blend the Windows title bar into the app while keeping system controls."""
@@ -333,13 +369,7 @@ class Hub:
         self._nav_button("claim_all_zaaps", "Claim All Zaaps", self.show_claim_all_zaaps)
         self._nav_button("skip_enutrosor", "Skip Enutrosor", self.show_skip_enutrosor)
 
-        self.update_button = tk.Button(
-            self.sidebar, text="Check for updates", command=lambda: self.check_for_updates(manual=True),
-            bg=SOFT, fg=TEXT, activebackground=BORDER, activeforeground=TEXT,
-            relief="flat", cursor="hand2", padx=8, pady=6,
-        )
-        if "__compiled__" not in globals():
-            self.update_button.pack(fill="x", padx=16, pady=(8, 0))
+        self.update_buttons = []
 
         tk.Label(
             self.sidebar,
@@ -422,6 +452,18 @@ class Hub:
             ("Skip Enutrosor Host", "Launch click sequences on LAN guests", "▸", self.show_skip_enutrosor),
             ("Skip Enutrosor Guest", "Connect this PC to a sequence host", "⇄", lambda: self.show_skip_enutrosor("guest")),
         ))
+        if "__compiled__" in globals():
+            for parent in (self.sidebar, self.dashboard):
+                button = tk.Button(
+                    parent, text="Check for updates", command=lambda: self.check_for_updates(manual=True),
+                    bg=SOFT, fg=TEXT, activebackground=BORDER, activeforeground=TEXT,
+                    relief="flat", cursor="hand2", padx=10, pady=6,
+                )
+                self.update_buttons.append(button)
+                if parent is self.sidebar:
+                    button.pack(fill="x", padx=16, pady=(8, 0))
+                else:
+                    button.place(relx=1, x=-24, y=18, anchor="ne")
 
     @staticmethod
     def _tool_heading(parent, title, symbol):
@@ -559,6 +601,10 @@ class Hub:
             self._ensure_auto_end_round()
 
     def close(self):
+        if self._downloading_update:
+            messagebox.showinfo("Dofuloy update", "Wait for the update download to finish.",
+                                parent=self.root)
+            return
         self._save_window()
         self._restoring = True
         if self.chasse is not None:
@@ -587,5 +633,22 @@ class Hub:
         self.root.mainloop()
 
 
+def _clean_previous_update(name):
+    try:
+        updates.clean_stage(ROOT, name)
+    except (OSError, updates.UpdateError):
+        pass
+
+
 if __name__ == "__main__":
-    Hub().run()
+    args = sys.argv[1:]
+    if "__compiled__" in globals() and len(args) == 2 and args[0] == "--apply-update":
+        try:
+            updates.run_installer(ROOT, int(args[1]))
+        except (ValueError, OSError, updates.UpdateError) as error:
+            ctypes.windll.user32.MessageBoxW(None, str(error), "Dofuloy update", 0x10)
+        sys.exit()
+    hub = Hub()
+    if "__compiled__" in globals() and len(args) == 2 and args[0] == "--clean-update":
+        hub.root.after(2500, lambda: _clean_previous_update(args[1]))
+    hub.run()
