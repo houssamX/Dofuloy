@@ -1,4 +1,4 @@
-# Dofus Tools
+# Dofuloy
 
 Windows tools for treasure hunts, Zaap routes, and LAN controls.
 
