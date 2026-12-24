@@ -10,11 +10,13 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urljoin
 
 import requests
 
 REPOSITORY = "houssamX/Dofuloy"
 GITHUB_API = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
+RELEASES_URL = f"https://github.com/{REPOSITORY}/releases"
 EXE = "Dofuloy.exe"
 STAGING = ".dofuloy-updates"
 MAX_DOWNLOAD = 300 * 1024**2
@@ -41,29 +43,70 @@ def version_key(tag):
     return tuple(int(part) for part in match.groups())
 
 
-def latest_update(current_version):
-    try:
-        response = requests.get(GITHUB_API, headers={"Accept": "application/vnd.github+json"},
-                                timeout=(5, 12))
+def _release_download(tag):
+    return f"{RELEASES_URL}/download/{tag}/Dofuloy-{tag}.exe"
+
+
+def _verified_release(tag, size, digest):
+    if type(size) is not int or not 0 < size <= MAX_DOWNLOAD:
+        raise UpdateError(f"{tag} has an invalid Windows download size.")
+    if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+        raise UpdateError(f"{tag} has no valid Windows download checksum.")
+    return Release(tag, _release_download(tag), size, digest)
+
+
+def _latest_from_release_page(current_version):
+    latest = f"{RELEASES_URL}/latest"
+    with requests.get(latest, allow_redirects=False, stream=True, timeout=(5, 12)) as response:
         if response.status_code == 404:
             return None
         response.raise_for_status()
-        release = response.json()
-        tag = release["tag_name"]
-        if version_key(tag) <= version_key(current_version):
-            return None
-        name = f"Dofuloy-{tag}.exe"
-        expected = f"https://github.com/{REPOSITORY}/releases/download/{tag}/{name}"
-        for asset in release["assets"]:
-            if asset.get("name") != name or asset.get("browser_download_url") != expected:
-                continue
-            digest = re.fullmatch(r"sha256:([a-f0-9]{64})", asset.get("digest") or "")
-            size = asset.get("size")
-            if digest and type(size) is int and 0 < size <= MAX_DOWNLOAD:
-                return Release(tag, expected, size, digest[1])
+        location = urljoin(latest, response.headers.get("Location", ""))
+    if location == RELEASES_URL:
+        return None
+    prefix = f"{RELEASES_URL}/tag/"
+    if not location.startswith(prefix):
+        raise UpdateError("GitHub did not return the latest release tag.")
+    tag = location[len(prefix):]
+    if version_key(tag) <= version_key(current_version):
+        return None
+    manifest_url = f"{RELEASES_URL}/download/{tag}/Dofuloy-{tag}.json"
+    response = requests.get(manifest_url, timeout=(5, 12))
+    if response.status_code == 404:
+        raise UpdateError(f"{tag} is available on GitHub Releases. Download it manually this time.")
+    response.raise_for_status()
+    manifest = response.json()
+    if manifest["version"] != tag:
+        raise UpdateError("The Windows download metadata does not match the release.")
+    return _verified_release(tag, manifest["size"], manifest["sha256"])
+
+
+def _latest_from_api(release, current_version):
+    tag = release["tag_name"]
+    if version_key(tag) <= version_key(current_version):
+        return None
+    name = f"Dofuloy-{tag}.exe"
+    for asset in release["assets"]:
+        if asset.get("name") == name and asset.get("browser_download_url") == _release_download(tag):
+            digest = asset.get("digest") or ""
+            if isinstance(digest, str) and digest.startswith("sha256:"):
+                return _verified_release(tag, asset.get("size"), digest[7:])
+    raise UpdateError(f"{tag} has no verified Windows download.")
+
+
+def latest_update(current_version):
+    try:
+        try:
+            response = requests.get(GITHUB_API, headers={"Accept": "application/vnd.github+json"},
+                                    timeout=(5, 12))
+        except requests.RequestException:
+            return _latest_from_release_page(current_version)
+        if response.status_code in (403, 404, 429) or response.status_code >= 500:
+            return _latest_from_release_page(current_version)
+        response.raise_for_status()
+        return _latest_from_api(response.json(), current_version)
     except (requests.RequestException, KeyError, TypeError, ValueError) as error:
         raise UpdateError("Could not check GitHub for updates. Try again later.") from error
-    raise UpdateError(f"{tag} has no verified Windows download.")
 
 
 def _safe_stage(root, name):

@@ -45,6 +45,21 @@ class UpdateTests(unittest.TestCase):
             with self.assertRaises(updates.UpdateError):
                 updates.latest_update("V1.0.1")
 
+    def test_falls_back_to_release_page_when_api_is_rate_limited(self):
+        limited = MagicMock(status_code=403)
+        redirect = MagicMock(status_code=302, headers={
+            "Location": f"/{updates.REPOSITORY}/releases/tag/V1.0.2",
+        })
+        redirect.__enter__.return_value = redirect
+        metadata = MagicMock(status_code=200)
+        metadata.json.return_value = {
+            "version": "V1.0.2", "size": self.release.size, "sha256": self.release.sha256,
+        }
+        with patch.object(updates.requests, "get", side_effect=[limited, redirect, metadata]):
+            self.assertEqual(updates.latest_update("V1.0.1"), self.release)
+        with patch.object(updates.requests, "get", side_effect=[limited, redirect]):
+            self.assertIsNone(updates.latest_update("V1.0.2"))
+
     def test_replaces_only_exe_and_restarts_at_its_original_path(self):
         stage = self.prepare()
         candidate = stage / updates.EXE
