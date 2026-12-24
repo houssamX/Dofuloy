@@ -31,6 +31,17 @@ Windows, Python 3.11+, Npcap, Tesseract OCR.
 1. Run `install.bat` once.
 2. Run `start.bat` (Administrator).
 
+## Sharing Windows builds
+
+The private repository builds a standalone Windows app on a push to `main`.
+Download the **Dofus-Tools** artifact from your workflow run and share the
+`Dofus-Tools.zip` inside it. Recipients extract the app folder and open
+`Dofus-Tools.exe`. They do not need access to the repository. Npcap and
+Tesseract may still be required by the individual tools.
+
+The build publishes a private Actions artifact. A download channel for
+in-app updates without GitHub sign-in has yet to be configured.
+
 ## Chasse
 Open Dofus, then choose Chasse.
 

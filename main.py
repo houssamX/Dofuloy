@@ -1,8 +1,11 @@
 import ctypes
+import queue
+import threading
+import webbrowser
 import sys
 import traceback
 from pathlib import Path
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -10,6 +13,7 @@ except Exception:
     pass
 
 import tkinter as tk
+import updates
 import window_placement
 
 ROOT = Path(__file__).resolve().parent
@@ -53,6 +57,7 @@ class Hub:
         self.page = "home"
         self._restoring = True
         self._save_job = None
+        self._checking_updates = False
         self._build()
         self.show_home()
         self.root.geometry("1280x760")
@@ -62,6 +67,44 @@ class Hub:
         window_placement.restore(self.root, STATE_PATH)
         self.root.after(50, self._finish_restore)
         self.root.bind("<Configure>", self._on_move, add="+")
+        if "__compiled__" not in globals():
+            self.root.after(700, self.check_for_updates)
+
+    def check_for_updates(self, manual=False):
+        if self._checking_updates:
+            return
+        self._checking_updates = True
+        self.update_button.configure(text="Checking for updates…", state="disabled")
+        result_queue = queue.Queue()
+
+        def check():
+            try:
+                result_queue.put((updates.latest_update(), None))
+            except updates.UpdateError as error:
+                result_queue.put((None, str(error)))
+
+        def show_result():
+            try:
+                release, error = result_queue.get_nowait()
+            except queue.Empty:
+                self.root.after(150, show_result)
+                return
+            self._checking_updates = False
+            self.update_button.configure(text="Check for updates", state="normal")
+            if release:
+                tag, url = release
+                self.update_button.configure(text=f"Download update · {tag}",
+                                             command=lambda: webbrowser.open(url))
+                if messagebox.askyesno("Update available", f"Dofus Tools {tag} is available.\nOpen the download page?",
+                                       parent=self.root):
+                    webbrowser.open(url)
+            elif manual:
+                messagebox.showinfo("Dofus Tools updates", error or "You have the latest build.",
+                                    parent=self.root)
+            elif error:
+                self.update_button.configure(text="Updates · check setup")
+
+        threading.Thread(target=check, daemon=True).start()
 
     def _style_native_titlebar(self):
         """Blend the Windows title bar into the app while keeping system controls."""
@@ -280,6 +323,14 @@ class Hub:
         self._nav_button("skip_enutrosor", "Skip Enutrosor", self.show_skip_enutrosor)
         self._nav_button("soon_farm", "Farms — soon", None, enabled=False)
         self._nav_button("soon_fight", "Combat — soon", None, enabled=False)
+
+        self.update_button = tk.Button(
+            self.sidebar, text="Check for updates", command=lambda: self.check_for_updates(manual=True),
+            bg=SOFT, fg=TEXT, activebackground=BORDER, activeforeground=TEXT,
+            relief="flat", cursor="hand2", padx=8, pady=6,
+        )
+        if "__compiled__" not in globals():
+            self.update_button.pack(fill="x", padx=16, pady=(8, 0))
 
         tk.Label(
             self.sidebar,
