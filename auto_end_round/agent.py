@@ -33,12 +33,12 @@ if _TESSERACT_DEFAULT.exists():
     pytesseract.pytesseract.tesseract_cmd = str(_TESSERACT_DEFAULT)
 
 BG = "#101216"
-PANEL = "#171A20"
-SOFT = "#20242B"
-BORDER = "#383D46"
+PANEL = "#1B2027"
+SOFT = "#242B33"
+BORDER = "#343B44"
 TEXT = "#F2F0EA"
 MUTED = "#A5ABB4"
-GOLD = "#D6B36A"
+ACCENT = "#BBDD75"
 PORT = 8765
 
 
@@ -303,7 +303,7 @@ class AgentApp:
         style.configure("AER.TEntry", fieldbackground=SOFT, foreground=TEXT,
                         insertcolor=TEXT, bordercolor=BORDER)
         style.configure("AER.TCombobox", fieldbackground=SOFT,
-                         background=SOFT, foreground=TEXT, arrowcolor=GOLD,
+                         background=SOFT, foreground=TEXT, arrowcolor=ACCENT,
                          bordercolor=BORDER, lightcolor=BORDER,
                          darkcolor=BORDER, padding=(10, 7))
         style.map("AER.TCombobox",
@@ -312,7 +312,7 @@ class AgentApp:
                   selectbackground=[("readonly", SOFT)],
                   selectforeground=[("readonly", TEXT)])
         for option, value in (("background", SOFT), ("foreground", TEXT),
-                              ("selectBackground", "#51452F"),
+                              ("selectBackground", "#34432A"),
                               ("selectForeground", TEXT)):
             self.root.option_add(f"*TCombobox*Listbox.{option}", value)
         outer = tk.Frame(self.host, bg=BG)
@@ -328,24 +328,26 @@ class AgentApp:
             tk.Label(blank_header, text="© houssamX", bg=BG, fg=MUTED,
                      font=("Segoe UI", 9, "bold"), anchor="e").pack(
                          side="right", padx=4, pady=12)
-            tk.Frame(outer, bg=GOLD, height=4).pack(fill="x", pady=(0, 10))
-        description = ("Runs on this PC only. No Host or Guest connection is needed."
-                       if self.local_mode else "This PC watches the end-turn button.")
-        tk.Label(outer, text=description, bg=BG,
-                 fg=MUTED, font=("Segoe UI", 10), anchor="w").pack(
-                     fill="x", pady=(2, 14))
+            tk.Frame(outer, bg=ACCENT, height=4).pack(fill="x", pady=(0, 10))
         if not self.local_mode:
             form = tk.Frame(outer, bg=PANEL, highlightthickness=1,
                             highlightbackground=BORDER)
-            form.pack(fill="x")
+            form.pack(fill="x", pady=(0, 12))
+            tk.Label(form, text="LAN connection", bg=PANEL, fg=ACCENT,
+                     font=("Segoe UI", 12, "bold"), anchor="w").grid(
+                         row=0, column=0, columnspan=3, sticky="ew", padx=12, pady=(8, 0))
             self._field(form, "Controller IP", self.host_var, 0, paste=True)
             self._field(form, "Port", self.port_var, 1)
             self._field(form, "Device name", self.name_var, 2)
             self._field(form, "Device token", self.token_var, 3, show="•", paste=True)
 
-        screen_row = tk.Frame(outer, bg=BG)
-        screen_row.pack(fill="x", pady=(12, 0))
-        tk.Label(screen_row, text="Screen for button selection", bg=BG,
+        target = tk.Frame(outer, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
+        target.pack(fill="x")
+        tk.Label(target, text="Button detection", bg=PANEL, fg=ACCENT,
+                 font=("Segoe UI", 12, "bold"), anchor="w").pack(fill="x", padx=14, pady=(10, 5))
+        screen_row = tk.Frame(target, bg=PANEL)
+        screen_row.pack(fill="x", padx=14, pady=(4, 0))
+        tk.Label(screen_row, text="Screen", bg=PANEL,
                  fg=MUTED, font=("Segoe UI", 10, "bold")).pack(side="left", padx=(0, 12))
         self.monitor_var = tk.StringVar(value=self._monitor_label(self.monitor_index))
         self.monitor_menu = ttk.Combobox(screen_row, textvariable=self.monitor_var,
@@ -356,34 +358,37 @@ class AgentApp:
         self._style_combobox_dropdown(self.monitor_menu)
         self.monitor_menu.bind("<<ComboboxSelected>>", self._choose_monitor)
 
-        area_box = tk.Frame(outer, bg=SOFT, highlightthickness=1,
+        area_box = tk.Frame(target, bg=SOFT, highlightthickness=1,
                             highlightbackground=BORDER)
-        area_box.pack(fill="x", pady=(12, 0))
+        area_box.pack(fill="x", padx=14, pady=(10, 12))
         tk.Label(area_box,
                  text="On this PC, select the whole END OF TURN / FIN DE TOUR button, including its text but excluding nearby icons.",
                  bg=SOFT, fg=TEXT, font=("Segoe UI", 10), anchor="w",
                  wraplength=520, justify="left").pack(fill="x", padx=12, pady=(10, 5))
-        tk.Label(area_box, textvariable=self.area_var, bg=SOFT, fg=GOLD,
+        tk.Label(area_box, textvariable=self.area_var, bg=SOFT, fg=ACCENT,
                  font=("Segoe UI", 10, "bold"), anchor="w").pack(
                      fill="x", padx=12, pady=(0, 8))
 
-        row = tk.Frame(outer, bg=BG)
-        row.pack(fill="x", pady=(12, 0))
+        controls = tk.Frame(outer, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
+        controls.pack(fill="x", pady=(12, 0))
+        row = tk.Frame(controls, bg=PANEL)
+        row.pack(fill="x", padx=14, pady=(10, 0))
         self._button(row, "Select button area", self.select_area)
         if self.local_mode:
-            self.local_start_button = self._button(row, "Start", self.start_local)
+            self.local_start_button = self._button(row, "Start", self.start_local, primary=True)
         else:
-            self._button(row, "Connect", self.connect)
+            self._button(row, "Connect", self.connect, primary=True)
             self._button(row, "Local STOP", self.stop_local)
-        self.color_label = tk.Label(row, textvariable=self.color_var, bg=BG,
+        self.color_label = tk.Label(row, textvariable=self.color_var, bg=PANEL,
                                     fg=MUTED, font=("Segoe UI", 9, "bold"))
         self.color_label.pack(side="right", padx=8)
-        self.status_label = tk.Label(outer, textvariable=self.status_var, bg=BG,
+        self.status_label = tk.Label(controls, textvariable=self.status_var, bg=PANEL,
                                      fg=MUTED, font=("Segoe UI", 10),
                                      anchor="w", justify="left", wraplength=540)
-        self.status_label.pack(fill="x", pady=(14, 0))
+        self.status_label.pack(fill="x", padx=14, pady=(8, 10))
 
     def _field(self, parent, label, var, row, show=None, paste=False):
+        row += 1
         tk.Label(parent, text=label, bg=PANEL, fg=MUTED,
                  font=("Segoe UI", 9, "bold"), anchor="w").grid(
                      row=row, column=0, sticky="w", padx=12, pady=5)
@@ -399,7 +404,7 @@ class AgentApp:
             menu.add_command(label="Paste", command=lambda: self._paste(var))
             entry.bind("<Button-3>", lambda event: self._show_paste_menu(event, menu))
             tk.Button(parent, text="Paste", command=lambda: self._paste(var),
-                      bg=SOFT, fg=GOLD, activebackground=BORDER,
+                      bg=SOFT, fg=ACCENT, activebackground=BORDER,
                       relief="flat", bd=0, font=("Segoe UI", 9, "bold"),
                       padx=10, pady=5, cursor="hand2").grid(
                           row=row, column=2, sticky="e", padx=(4, 12), pady=5)
@@ -411,7 +416,7 @@ class AgentApp:
             listbox = f"{popup}.f.l"
             self.root.tk.call(
                 listbox, "configure", "-background", SOFT, "-foreground", TEXT,
-                "-selectbackground", "#51452F", "-selectforeground", TEXT,
+                "-selectbackground", "#34432A", "-selectforeground", TEXT,
                 "-font", ("Segoe UI", 10),
             )
         except tk.TclError:
@@ -453,9 +458,10 @@ class AgentApp:
         self.status_var.set(f"Using {self._monitor_label(self.monitor_index)} for button selection.")
 
     @staticmethod
-    def _button(parent, text, command):
-        button = tk.Button(parent, text=text, command=command, bg=GOLD, fg="#19170F",
-                  activebackground="#BD9950", activeforeground="#19170F",
+    def _button(parent, text, command, *, primary=False):
+        button = tk.Button(parent, text=text, command=command,
+                  bg=ACCENT if primary else SOFT, fg="#141B12" if primary else TEXT,
+                  activebackground="#D0EB98" if primary else BORDER,
                   relief="flat", bd=0, font=("Segoe UI", 10, "bold"),
                   padx=14, pady=7, cursor="hand2")
         button.pack(side="left", padx=(0, 8))
@@ -543,7 +549,7 @@ class AgentApp:
                          bounds[2]-left, bounds[3]-top)
                 if rectangles[index] is None:
                     rectangles[index] = canvas.create_rectangle(
-                        *local, outline=GOLD, width=3, fill=GOLD,
+                        *local, outline=ACCENT, width=3, fill=ACCENT,
                         stipple="gray25")
                 else:
                     canvas.coords(rectangles[index], *local)
@@ -614,7 +620,7 @@ class AgentApp:
             self.local_stop = True
             self.remote_running = False
         if self.local_mode:
-            self.local_start_button.configure(text="Start", command=self.start_local)
+            self.local_start_button.configure(text="Start", command=self.start_local, bg=ACCENT, fg="#141B12")
             self.status_var.set("Stopped.")
         else:
             self.status_var.set("Stop requested. The controller will also stop this device.")
@@ -635,7 +641,7 @@ class AgentApp:
             self.closed.clear()
             self.thread = threading.Thread(target=self._network_loop, daemon=True)
             self.thread.start()
-        self.local_start_button.configure(text="Stop", command=self.stop_local)
+        self.local_start_button.configure(text="Stop", command=self.stop_local, bg=SOFT, fg="#F1ACA4")
         self.status_var.set("Monitoring this screen. Waiting for the green end-turn button.")
 
     def _post(self, payload):

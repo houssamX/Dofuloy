@@ -21,12 +21,12 @@ from skip_enutrosor.protocol import HTTP_PORT, UDP_PORT, make_run_packet
 from skip_enutrosor.sequence import SequenceEditor, normalize_steps
 
 BG = "#101216"
-PANEL = "#171A20"
-SOFT = "#20242B"
-BORDER = "#383D46"
+PANEL = "#1B2027"
+SOFT = "#242B33"
+BORDER = "#343B44"
 TEXT = "#F2F0EA"
 MUTED = "#A5ABB4"
-GOLD = "#D6B36A"
+ACCENT = "#BBDD75"
 PORT = HTTP_PORT
 
 
@@ -112,15 +112,19 @@ class ControllerApp:
         self.host.configure(bg=BG)
         style = ttk.Style(self.root)
         style.theme_use("clam")
+        style.configure("SEN.Vertical.TScrollbar", background=SOFT, troughcolor="#13171C",
+                        bordercolor="#13171C", lightcolor=SOFT, darkcolor=SOFT,
+                        arrowcolor=MUTED, relief="flat", borderwidth=0)
+        style.map("SEN.Vertical.TScrollbar", background=[("active", BORDER)])
         style.configure("SEN.Treeview", background=PANEL, fieldbackground=PANEL,
                         foreground=TEXT, rowheight=28, bordercolor=BORDER)
         style.configure("SEN.Treeview.Heading", background=SOFT,
-                        foreground=GOLD, relief="flat")
-        style.map("SEN.Treeview", background=[("selected", "#51452F")],
+                        foreground=ACCENT, relief="flat")
+        style.map("SEN.Treeview", background=[("selected", "#34432A")],
                   foreground=[("selected", TEXT)])
 
         outer = tk.Frame(self.host, bg=BG)
-        outer.pack(fill="both", expand=True, padx=26, pady=18)
+        outer.pack(fill="both", expand=True, padx=24, pady=12)
         if self.owns_root:
             blank_header = tk.Frame(outer, bg=BG, height=58)
             blank_header.pack(fill="x")
@@ -131,15 +135,12 @@ class ControllerApp:
             tk.Label(blank_header, text="© houssamX", bg=BG, fg=MUTED,
                      font=("Segoe UI", 10, "bold"), anchor="e").pack(
                          side="right", padx=4, pady=8)
-            tk.Frame(outer, bg=GOLD, height=4).pack(fill="x", pady=(0, 10))
-        tk.Label(outer,
-                 text="Guests CONNECT with their click chain. You press SEND here. Each guest plays its own saved chain once, all at the same time.",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 11), anchor="w").pack(
-                     fill="x", pady=(2, 12))
-
+            tk.Frame(outer, bg=ACCENT, height=4).pack(fill="x", pady=(0, 10))
         info = tk.Frame(outer, bg=PANEL, highlightthickness=1,
                         highlightbackground=BORDER)
-        info.pack(fill="x", pady=(0, 12))
+        info.pack(fill="x", pady=(0, 9))
+        tk.Label(info, text="LAN connection", bg=PANEL, fg=ACCENT,
+                 font=("Segoe UI", 12, "bold"), anchor="w").pack(fill="x", padx=14, pady=(8, 0))
         self.network_text = tk.StringVar(value="Starting host…")
         tk.Label(info, textvariable=self.network_text, bg=PANEL, fg=TEXT,
                  font=("Segoe UI", 10), anchor="w").pack(
@@ -156,17 +157,28 @@ class ControllerApp:
         token_entry.insert(0, self.token)
         token_entry.configure(state="readonly")
         tk.Button(token_row, text="Copy token", command=self._copy_token,
-                  bg=GOLD, fg="#19170F", activebackground="#BD9950",
+                  bg=ACCENT, fg="#141B12", activebackground="#D0EB98",
                   relief="flat", bd=0, font=("Segoe UI", 9, "bold"),
                   padx=12, pady=4, cursor="hand2").pack(side="left", padx=(8, 0))
 
+        workspace = tk.Frame(outer, bg=BG)
+        workspace.pack(fill="both", expand=True)
+        workspace.grid_columnconfigure(0, weight=1)
+        workspace.grid_rowconfigure(0, weight=3, minsize=180)
+        workspace.grid_rowconfigure(1, weight=2, minsize=90)
+        editor_slot = tk.Frame(workspace, bg=BG)
+        editor_slot.grid(row=0, column=0, sticky="nsew", pady=(0, 8))
         self.editor = SequenceEditor(
-            outer, self.root, on_change=self._on_sequence_change,
+            editor_slot, self.root, on_change=self._on_sequence_change,
             monitor_index=self.monitor_index,
         )
 
-        table_frame = tk.Frame(outer, bg=BG)
-        table_frame.pack(fill="both", expand=True, pady=(12, 0))
+        devices = tk.Frame(workspace, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
+        devices.grid(row=1, column=0, sticky="nsew")
+        tk.Label(devices, text="Connected devices", bg=PANEL, fg=ACCENT,
+                 font=("Segoe UI", 12, "bold"), anchor="w").pack(fill="x", padx=13, pady=(6, 4))
+        table_frame = tk.Frame(devices, bg=PANEL)
+        table_frame.pack(fill="both", expand=True, padx=12, pady=(0, 8))
         columns = ("device", "state", "ready", "clicks", "seen")
         self.table = ttk.Treeview(table_frame, columns=columns, show="headings",
                                   style="SEN.Treeview", selectmode="extended", height=5)
@@ -178,31 +190,32 @@ class ControllerApp:
             self.table.heading(col, text=title)
             self.table.column(col, width=width,
                               anchor="w" if col in ("device", "state") else "center")
-        scroll = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview)
+        scroll = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview,
+                               style="SEN.Vertical.TScrollbar")
         self.table.configure(yscrollcommand=scroll.set)
         self.table.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
 
         controls = tk.Frame(outer, bg=BG)
-        controls.pack(fill="x", pady=(12, 0))
+        controls.pack(side="bottom", before=workspace, fill="x", pady=(8, 0))
         tk.Button(
             controls, text="SEND",
             command=lambda: self._send_run(selected_only=False),
-            bg=GOLD, fg="#19170F", activebackground="#BD9950",
-            activeforeground="#19170F", relief="flat", bd=0,
-            font=("Segoe UI", 16, "bold"), padx=36, pady=12, cursor="hand2",
+            bg=ACCENT, fg="#141B12", activebackground="#D0EB98",
+            activeforeground="#141B12", relief="flat", bd=0,
+            font=("Segoe UI", 12, "bold"), padx=26, pady=8, cursor="hand2",
         ).pack(side="left", padx=(0, 12))
         self._button(controls, "SEND selected",
                      lambda: self._send_run(selected_only=True))
         self.repeat_button = self._button(controls, "Repeat all", self._toggle_repeat)
         self.status = tk.StringVar(value="Add steps, then wait for guests.")
         tk.Label(outer, textvariable=self.status, bg=BG, fg=MUTED,
-                 font=("Segoe UI", 9), anchor="w").pack(fill="x", pady=(8, 0))
+                 font=("Segoe UI", 9), anchor="w").pack(side="bottom", before=controls, fill="x", pady=(6, 0))
 
     @staticmethod
     def _button(parent, text, command):
         button = tk.Button(parent, text=text, command=command, bg=SOFT, fg=TEXT,
-                           activebackground=GOLD, activeforeground="#19170F",
+                           activebackground=ACCENT, activeforeground="#141B12",
                            relief="flat", bd=0, font=("Segoe UI", 10, "bold"),
                            padx=12, pady=8, cursor="hand2")
         button.pack(side="left", padx=(0, 8))
@@ -210,8 +223,8 @@ class ControllerApp:
 
     @staticmethod
     def _gold_button(parent, text, command):
-        tk.Button(parent, text=text, command=command, bg=GOLD, fg="#19170F",
-                  activebackground="#BD9950", activeforeground="#19170F",
+        tk.Button(parent, text=text, command=command, bg=ACCENT, fg="#141B12",
+                  activebackground="#D0EB98", activeforeground="#141B12",
                   relief="flat", bd=0, font=("Segoe UI", 10, "bold"),
                   padx=14, pady=8, cursor="hand2").pack(side="left", padx=(0, 8))
 
@@ -410,7 +423,7 @@ class ControllerApp:
             self.status.set(str(error))
             return
         self.repeating = True
-        self.repeat_button.configure(text="Stop repeat", bg=GOLD, fg="#19170F")
+        self.repeat_button.configure(text="Stop repeat", bg=ACCENT, fg="#141B12")
         self._send_run(selected_only=False)
         self._schedule_repeat(self._repeat_delay())
 

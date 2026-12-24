@@ -3,18 +3,21 @@
 import tkinter as tk
 from tkinter import ttk, filedialog
 
-# Charcoal surfaces with warm gold actions and highlights.
+# Charcoal surfaces with the Dofuloy launcher accents.
 BLACK = "#101216"
 BG = BLACK
-PANEL = "#171A20"
-FIELD = "#14171C"  # Inputs and the log.
-SOFT = "#20242B"  # Secondary surface.
-BORDER = "#383D46"
+PANEL = "#1B2027"
+FIELD = "#13171C"  # Inputs and the log.
+SOFT = "#242B33"  # Secondary surface.
+BORDER = "#343B44"
 TEXT = "#F2F0EA"
 MUTED = "#A5ABB4"
 ON_RED = "#19170F"  # Text on top of gold.
 RED = "#D6B36A"
-GREEN = "#35c46a"  # Only for the "calibrated" check marks.
+GREEN = "#BBDD75"
+INK = "#141B12"
+DANGER = "#F1ACA4"
+SHADOW = "#090B0D"
 ALPHA = 0.88  # Window opacity: 1.0 is solid, lower shows more of what is behind.
 
 
@@ -34,7 +37,9 @@ def build_ui(app):
               selectbackground=[("readonly", FIELD)],
               selectforeground=[("readonly", TEXT)])
     style.configure("Hunt.Vertical.TScrollbar", background=SOFT, troughcolor=FIELD,
-                    bordercolor=BORDER, arrowcolor=RED)
+                    bordercolor=FIELD, lightcolor=SOFT, darkcolor=SOFT,
+                    arrowcolor=MUTED, relief="flat", borderwidth=0)
+    style.map("Hunt.Vertical.TScrollbar", background=[("active", BORDER)])
     root.option_add("*TCombobox*Listbox.background", FIELD)
     root.option_add("*TCombobox*Listbox.foreground", TEXT)
     root.option_add("*TCombobox*Listbox.selectBackground", RED)
@@ -48,6 +53,7 @@ def build_ui(app):
         return widget
 
     def panel(x, y, w, h, color=PANEL, border=BORDER):
+        put(tk.Frame(root, bg=SHADOW), x + 2, y + 4, w, h)
         return put(tk.Frame(root, bg=color, highlightthickness=1,
                             highlightbackground=border), x, y, w, h)
 
@@ -56,9 +62,8 @@ def build_ui(app):
                             anchor="w", padx=0, pady=0, **kw), x, y, w, h, size, bold)
 
     def title(parent, text, w):
-        """Section heading: a red tab, then the name."""
-        put(tk.Frame(parent, bg=RED), 16, 13, 5, 22)
-        return label(parent, text, 30, 10, w, 28, 18, TEXT, True)
+        put(tk.Frame(parent, bg=GREEN), 16, 16, 3, 15)
+        return label(parent, text, 27, 10, w, 27, 16, TEXT, True)
 
     def entry(parent, var, x, y, w, h):
         return put(tk.Entry(parent, textvariable=var, bg=FIELD, fg=TEXT,
@@ -67,66 +72,70 @@ def build_ui(app):
                             highlightcolor=RED, selectbackground=RED,
                             selectforeground=ON_RED), x, y, w, h, 13)
 
-    def button(parent, text, command, x, y, w, h, color=RED, filled=False, **kw):
-        on = BLACK if color == TEXT else ON_RED  # Text colour on top of `color`.
-        disabled = "#51452F" if filled else "#4A4D53"
-        # An outline button is a black button inside a 2 px frame of its colour.
-        holder = parent if filled else put(tk.Frame(parent, bg=color), x, y, w, h)
-        widget = tk.Button(holder, text=text, command=command,
-                           bg=color if filled else BLACK,
-                           fg=on if filled else color,
-                           activebackground=color, activeforeground=on,
-                           disabledforeground=disabled,
-                           relief="flat", bd=0, highlightthickness=0,
-                           cursor="hand2", padx=0, pady=0, **kw)
-        if filled:
-            return put(widget, x, y, w, h, 13, True)
+    def button(parent, text, command, x, y, w, h, color=TEXT, filled=False, **kw):
+        foreground = INK if filled else color
+        background = color if filled else SOFT
+        border = color if filled else BORDER
+        holder = put(tk.Frame(parent, bg=SHADOW, highlightthickness=1,
+                              highlightbackground=border), x, y, w, h)
         holder.pack_propagate(False)
-        widget.pack(fill="both", expand=True, padx=2, pady=2)
-        fonts.append((widget, "Segoe UI", 13, "bold"))
+        widget = tk.Button(holder, text=text, command=command,
+                           bg=background, fg=foreground,
+                           activebackground="#D0EB98" if filled else "#303943",
+                           activeforeground=foreground,
+                           disabledforeground="#45533A" if filled else MUTED,
+                           relief="flat", bd=0, highlightthickness=1,
+                           highlightbackground=background, highlightcolor=GREEN,
+                           cursor="hand2", padx=4, pady=0, **kw)
+        widget.pack(fill="both", expand=True, padx=1, pady=(1, 3))
+        fonts.append((widget, "Segoe UI", 12, "bold"))
         return widget
 
-    header = put(tk.Frame(root, bg=BLACK), 0, 0, 1000, 56)
-    put(tk.Frame(root, bg=RED), 0, 56, 1000, 4)
-    label(header, "CHASSE", 20, 11, 250, 34, 24, TEXT, True)
-    label(header, "© houssamX", 850, 16, 130, 24, 10, MUTED, True)
+    header = put(tk.Frame(root, bg=BLACK), 0, 0, 1000, 64)
+    icon = put(tk.Frame(header, bg=SOFT, highlightthickness=1,
+                        highlightbackground=BORDER), 20, 14, 38, 38)
+    label(icon, "✦", 0, 0, 36, 36, 20, GREEN).configure(anchor="center")
+    label(header, "Chasse", 71, 11, 260, 28, 24, TEXT, True)
+    label(header, "Treasure Hunt", 72, 39, 250, 18, 10, MUTED)
+    put(tk.Frame(root, bg=BORDER), 20, 65, 960, 1)
 
-    calibration = panel(20, 70, 300, 246)
+    calibration = panel(20, 79, 300, 238)
     title(calibration, "Calibration", 250)
     app.calibration_marks, app.calibration_coords, app.ui_calibrated = {}, {}, set()
     button(calibration, "Find single game window",
-           lambda: find_single_game_window_from_ui(app), 12, 42, 276, 22)
+           lambda: find_single_game_window_from_ui(app), 13, 40, 274, 27)
     for i, (key, tag, text) in enumerate((("F8", "window", "Game window"),
             ("F9", "chat_tl", "Chat left"),
             ("F10", "chat_br", "Chat right"),
             ("F12", "validate", "Validate"))):
         row = put(tk.Frame(calibration, bg=SOFT, highlightthickness=1,
-                           highlightbackground=BORDER), 12, 68 + 37*i, 276, 32)
-        label(row, key, 8, 3, 31, 26, 13, RED, True)
-        label(row, text, 42, 3, 76, 26, 9)
-        app.calibration_coords[tag] = label(row, "", 120, 3, 115, 26, 9, MUTED)
-        app.calibration_marks[tag] = label(row, "×", 244, 3, 24, 26, 18, RED)
+                           highlightbackground=BORDER), 13, 73 + 32*i, 274, 28)
+        shortcut = put(tk.Frame(row, bg=FIELD), 6, 4, 34, 20)
+        label(shortcut, key, 0, 0, 34, 20, 11, RED, True).configure(anchor="center")
+        label(row, text, 49, 2, 85, 24, 11)
+        app.calibration_coords[tag] = label(row, "", 135, 2, 107, 24, 10, MUTED)
+        app.calibration_marks[tag] = label(row, "–", 244, 2, 23, 24, 13, MUTED)
     button(calibration, "Reset", lambda: reset_calibration_from_ui(app),
-           12, 214, 276, 24)
+           13, 204, 274, 25, MUTED)
 
-    config = panel(335, 70, 330, 246)
+    config = panel(335, 79, 330, 238)
     title(config, "Configuration", 280)
     for col, (name, var) in enumerate((("Start X (auto)", app.x), ("Start Y (auto)", app.y),
                                        ("Stages (auto)", app.total))):
         x = 14 + col * 99
         short_name = name.replace(" (auto)", "")
-        label(config, short_name, x, 46, 90, 18, 9, MUTED)
+        label(config, short_name, x, 46, 90, 18, 11, MUTED)
         if name.startswith("Stages"):
             widget = ttk.Combobox(config, textvariable=var, values=("4", "5"),
                                   state="readonly", style="Hunt.TCombobox")
             put(widget, x, 66, 88, 28, 11)
         else:
             entry(config, var, x, 66, 88, 28)
-    label(config, "X/Y auto · enter only if lookup fails", 14, 96, 300, 18, 9, MUTED)
-    label(config, "Game connection", 14, 118, 295, 17, 10, MUTED)
+    label(config, "X/Y auto · enter only if lookup fails", 14, 96, 300, 18, 10, MUTED)
+    label(config, "Game connection", 14, 118, 295, 17, 11, MUTED)
     app.flowbox = put(ttk.Combobox(config, textvariable=app.flow, state="readonly",
                                    style="Hunt.TCombobox"), 14, 137, 302, 27, 11)
-    label(config, "Tesseract", 14, 169, 295, 17, 10, MUTED)
+    label(config, "Tesseract", 14, 169, 295, 17, 11, MUTED)
     entry(config, app.tesseract, 14, 188, 250, 28)
 
     def browse_tesseract():
@@ -151,17 +160,22 @@ def build_ui(app):
                                 14, 139, 170, 38, RED, True, state="disabled")
     app.manual_badge = label(manual, "●  Idle", 196, 143, 90, 30, 10, MUTED, True)
 
-    app.capture_button = button(root, "▰   Start capture", app.toggle_capture,
-                                680, 90, 300, 48, RED)
-    app.go_button = button(root, "▶   Go to start position", app.start,
-                            680, 150, 300, 48, filled=True, state="disabled")
-    button(root, "■   STOP", app.halt, 680, 210, 300, 48, RED)
-    label(root, "Quick stop: Ctrl + Alt + S", 680, 264, 300, 22, 10, MUTED, True)
+    actions = panel(680, 79, 300, 238)
+    title(actions, "Run controls", 248)
+    app.capture_button = button(actions, "▰   Start capture", app.toggle_capture,
+                                15, 47, 270, 40)
+    app.go_button = button(actions, "▶   Go to start position", app.start,
+                           15, 96, 270, 42, GREEN, filled=True, state="disabled")
+    button(actions, "■   STOP", app.halt, 15, 147, 270, 37, DANGER)
+    label(actions, "Quick stop", 16, 198, 94, 23, 10, MUTED)
+    key = put(tk.Frame(actions, bg=FIELD, highlightthickness=1,
+                       highlightbackground=BORDER), 114, 198, 171, 24)
+    label(key, "Ctrl + Alt + S", 0, 0, 169, 22, 10, TEXT, True).configure(anchor="center")
 
-    log = panel(20, 326, 960, 270)
+    log = panel(20, 331, 960, 258)
     title(log, "Activity log", 580)
     logbox = put(tk.Frame(log, bg=FIELD, highlightthickness=1,
-                          highlightbackground=BORDER), 15, 38, 930, 216)
+                          highlightbackground=BORDER), 15, 42, 930, 204)
     app.text = tk.Text(logbox, wrap="word", state="disabled", bg=FIELD, fg=TEXT,
                        relief="flat", bd=0, padx=6, pady=3, selectbackground=RED,
                        selectforeground=ON_RED)
@@ -172,16 +186,21 @@ def build_ui(app):
     app.text.pack(side="left", fill="both", expand=True)
     app.readiness_text = tk.StringVar(master=window, value="Waiting for capture")
     app.last_readiness = None
-    label(root, "", 20, 600, 960, 14, 9, MUTED, textvariable=app.status)
-    label(root, "", 20, 616, 960, 16, 10, RED, True, textvariable=app.readiness_text)
+    status = panel(20, 596, 960, 36, color=FIELD)
+    label(status, "●", 12, 2, 19, 16, 9, GREEN)
+    label(status, "", 31, 2, 912, 16, 10, GREEN, True, textvariable=app.readiness_text)
+    label(status, "", 31, 18, 912, 15, 9, MUTED, textvariable=app.status)
 
     def resize(event=None):
         if event is not None and event.widget is not root:
             return
         w = root.winfo_width()
         h = root.winfo_height()
-        if event is not None and getattr(event, "width", 0) >= 50:
-            w, h = event.width, event.height
+        event_width = getattr(event, "width", None)
+        event_height = getattr(event, "height", None)
+        # Tk uses "??" for dimensions absent from events such as <Map>.
+        if isinstance(event_width, int) and isinstance(event_height, int):
+            w, h = event_width, event_height
         if w < 50 or h < 50:
             return
         sx, sy = w / 1000, h / 640
@@ -247,7 +266,7 @@ def calibrate_from_ui(app, tag):
 def refresh_ui(app):
     for tag, mark in app.calibration_marks.items():
         ok = bool(app.hwnd) if tag == "window" else tag in app.points
-        mark.configure(text="✅" if ok else "❌", fg=GREEN if ok else RED)
+        mark.configure(text="✓" if ok else "–", fg=GREEN if ok else MUTED)
         coordinate_label = app.calibration_coords.get(tag)
         point = app.points.get(tag)
         if coordinate_label is not None and point is not None and app.rect:

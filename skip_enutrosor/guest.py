@@ -40,12 +40,12 @@ pyautogui.FAILSAFE = True
 pyautogui.PAUSE = 0
 
 BG = "#101216"
-PANEL = "#171A20"
-SOFT = "#20242B"
-BORDER = "#383D46"
+PANEL = "#1B2027"
+SOFT = "#242B33"
+BORDER = "#343B44"
 TEXT = "#F2F0EA"
 MUTED = "#A5ABB4"
-GOLD = "#D6B36A"
+ACCENT = "#BBDD75"
 PORT = HTTP_PORT
 HEARTBEAT_IDLE = 2.0
 
@@ -218,11 +218,15 @@ class GuestApp:
     def _build(self):
         style = ttk.Style(self.root)
         style.theme_use("clam")
+        style.configure("SEN.Vertical.TScrollbar", background=SOFT, troughcolor="#13171C",
+                        bordercolor="#13171C", lightcolor=SOFT, darkcolor=SOFT,
+                        arrowcolor=MUTED, relief="flat", borderwidth=0)
+        style.map("SEN.Vertical.TScrollbar", background=[("active", BORDER)])
         style.configure("SEN.Treeview", background=PANEL, fieldbackground=PANEL,
                         foreground=TEXT, rowheight=26, bordercolor=BORDER)
         style.configure("SEN.Treeview.Heading", background=SOFT,
-                        foreground=GOLD, relief="flat")
-        style.map("SEN.Treeview", background=[("selected", "#51452F")],
+                        foreground=ACCENT, relief="flat")
+        style.map("SEN.Treeview", background=[("selected", "#34432A")],
                   foreground=[("selected", TEXT)])
         outer = tk.Frame(self.host, bg=BG)
         outer.pack(fill="both", expand=True, padx=20, pady=16)
@@ -233,14 +237,17 @@ class GuestApp:
                      font=("Segoe UI", 16, "bold"), anchor="w").pack(side="left")
             tk.Label(header, text="© houssamX", bg=BG, fg=MUTED,
                      font=("Segoe UI", 9, "bold")).pack(side="right")
-            tk.Frame(outer, bg=GOLD, height=3).pack(fill="x", pady=(8, 12))
+            tk.Frame(outer, bg=ACCENT, height=3).pack(fill="x", pady=(8, 12))
         tk.Label(outer,
                  text="This PC keeps the click chain. Fill Host IP and token, Pick each step, then CONNECT. That registers this PC. Host SEND starts it.",
                  bg=BG, fg=MUTED, font=("Segoe UI", 10), anchor="w",
                  wraplength=500, justify="left").pack(fill="x", pady=(0, 10))
 
         form = tk.Frame(outer, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
-        form.pack(fill="x")
+        form.pack(fill="x", pady=(0, 10))
+        tk.Label(form, text="LAN connection", bg=PANEL, fg=ACCENT,
+                 font=("Segoe UI", 12, "bold"), anchor="w").grid(
+                     row=0, column=0, columnspan=3, sticky="ew", padx=12, pady=(8, 1))
         self._field(form, "Host IP", self.host_var, 0, paste=True)
         self._field(form, "Port", self.port_var, 1)
         self._field(form, "Device name", self.name_var, 2)
@@ -252,17 +259,18 @@ class GuestApp:
         )
 
         row = tk.Frame(outer, bg=BG)
-        row.pack(fill="x", pady=(12, 0))
+        row.pack(side="bottom", before=self.editor.frame, fill="x", pady=(8, 0))
         self.connect_button = tk.Button(
             row, text="CONNECT", command=self.connect,
-            bg=GOLD, fg="#19170F", activebackground="#BD9950", relief="flat",
-            bd=0, font=("Segoe UI", 16, "bold"), padx=28, pady=12, cursor="hand2")
+            bg=ACCENT, fg="#141B12", activebackground="#D0EB98", relief="flat",
+            bd=0, font=("Segoe UI", 12, "bold"), padx=24, pady=8, cursor="hand2")
         self.connect_button.pack(side="left")
         tk.Label(outer, textvariable=self.status_var, bg=BG, fg=MUTED,
                  font=("Segoe UI", 10), anchor="w", justify="left",
-                 wraplength=500).pack(fill="x", pady=(12, 0))
+                 wraplength=500).pack(side="bottom", before=row, fill="x", pady=(6, 0))
 
     def _field(self, parent, label, var, row, show=None, paste=False):
+        row += 1
         tk.Label(parent, text=label, bg=PANEL, fg=MUTED,
                  font=("Segoe UI", 9, "bold"), anchor="w").grid(
                      row=row, column=0, sticky="w", padx=12, pady=5)
@@ -272,7 +280,7 @@ class GuestApp:
         entry.grid(row=row, column=1, sticky="ew", padx=(12, 4), pady=5, ipady=5)
         if paste:
             tk.Button(parent, text="Paste", command=lambda: self._paste(var),
-                      bg=SOFT, fg=GOLD, activebackground=BORDER, relief="flat",
+                      bg=SOFT, fg=ACCENT, activebackground=BORDER, relief="flat",
                       bd=0, font=("Segoe UI", 9, "bold"), padx=10, pady=5,
                       cursor="hand2").grid(row=row, column=2, sticky="e",
                                            padx=(4, 12), pady=5)
@@ -287,8 +295,8 @@ class GuestApp:
 
     @staticmethod
     def _button(parent, text, command):
-        tk.Button(parent, text=text, command=command, bg=GOLD, fg="#19170F",
-                  activebackground="#BD9950", relief="flat", bd=0,
+        tk.Button(parent, text=text, command=command, bg=ACCENT, fg="#141B12",
+                  activebackground="#D0EB98", relief="flat", bd=0,
                   font=("Segoe UI", 10, "bold"), padx=14, pady=7,
                   cursor="hand2").pack(side="left", padx=(0, 8))
 

@@ -8,12 +8,12 @@ from tkinter import filedialog, ttk
 import ctypes
 
 BG = "#101216"
-PANEL = "#171A20"
-SOFT = "#20242B"
-BORDER = "#383D46"
+PANEL = "#1B2027"
+SOFT = "#242B33"
+BORDER = "#343B44"
 TEXT = "#F2F0EA"
 MUTED = "#A5ABB4"
-GOLD = "#D6B36A"
+ACCENT = "#BBDD75"
 
 
 def _parse_seconds(value, default=1.0):
@@ -194,11 +194,12 @@ class SequenceEditor:
         self.clicks_min_var = tk.StringVar(value="1")
         self.clicks_max_var = tk.StringVar(value="1")
         box = tk.Frame(parent, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
+        self.frame = box
         box.pack(fill="both", expand=True)
         tk.Label(
             box,
-            text="Chain: go to X Y, click, wait a random time between two numbers, then the next step. Clicks shift a little so they are never identical.",
-            bg=PANEL, fg=MUTED, font=("Segoe UI", 10), anchor="w",
+            text="Click sequence",
+            bg=PANEL, fg=ACCENT, font=("Segoe UI", 12, "bold"), anchor="w",
             wraplength=820, justify="left",
         ).pack(fill="x", padx=12, pady=(10, 6))
 
@@ -208,7 +209,7 @@ class SequenceEditor:
                  font=("Segoe UI", 9, "bold")).pack(side="left", padx=(0, 10))
         style = ttk.Style(self.root)
         style.configure("SEN.TCombobox", fieldbackground=SOFT, background=SOFT,
-                        foreground=TEXT, arrowcolor=GOLD, bordercolor=BORDER,
+                        foreground=TEXT, arrowcolor=ACCENT, bordercolor=BORDER,
                         lightcolor=BORDER, darkcolor=BORDER, padding=(8, 6))
         style.map("SEN.TCombobox",
                   fieldbackground=[("readonly", SOFT), ("focus", SOFT)],
@@ -224,15 +225,15 @@ class SequenceEditor:
         self.monitor_menu.current(self.monitor_index)
         self.monitor_menu.bind("<<ComboboxSelected>>", self._choose_monitor)
         tk.Button(screen_row, text="Refresh", command=self._refresh_monitors,
-                  bg=SOFT, fg=GOLD, activebackground=BORDER, relief="flat",
+                  bg=SOFT, fg=ACCENT, activebackground=BORDER, relief="flat",
                   bd=0, font=("Segoe UI", 9, "bold"), padx=10, pady=6,
                   cursor="hand2").pack(side="left", padx=(8, 0))
         tk.Button(screen_row, text="Save", command=self.save_profile,
-                  bg=SOFT, fg=GOLD, activebackground=BORDER, relief="flat",
+                  bg=SOFT, fg=ACCENT, activebackground=BORDER, relief="flat",
                   bd=0, font=("Segoe UI", 9, "bold"), padx=10, pady=6,
                   cursor="hand2").pack(side="left", padx=(8, 0))
         tk.Button(screen_row, text="Load", command=self.load_profile,
-                  bg=SOFT, fg=GOLD, activebackground=BORDER, relief="flat",
+                  bg=SOFT, fg=ACCENT, activebackground=BORDER, relief="flat",
                   bd=0, font=("Segoe UI", 9, "bold"), padx=10, pady=6,
                   cursor="hand2").pack(side="left", padx=(8, 0))
 
@@ -244,6 +245,8 @@ class SequenceEditor:
         self._coord_field(fields, "to (s)", self.wait_max_var, 3)
         self._coord_field(fields, "Clicks from", self.clicks_min_var, 4)
         self._coord_field(fields, "to", self.clicks_max_var, 5)
+        actions = tk.Frame(box, bg=PANEL)
+        actions.pack(fill="x", padx=12, pady=(0, 8))
         for text, command in (
             ("Add step", self.add_step),
             ("Update", self.update_selected),
@@ -252,8 +255,8 @@ class SequenceEditor:
             ("Up", lambda: self.move_selected(-1)),
             ("Down", lambda: self.move_selected(1)),
         ):
-            tk.Button(fields, text=text, command=command, bg=SOFT, fg=TEXT,
-                      activebackground=GOLD, activeforeground="#19170F",
+            tk.Button(actions, text=text, command=command, bg=SOFT, fg=TEXT,
+                      activebackground=ACCENT, activeforeground="#141B12",
                       relief="flat", bd=0, font=("Segoe UI", 9, "bold"),
                       padx=10, pady=6, cursor="hand2").pack(side="left", padx=(0, 6))
 
@@ -269,7 +272,7 @@ class SequenceEditor:
         ):
             self.table.heading(col, text=title)
             self.table.column(col, width=width, anchor="center")
-        scroll = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview)
+        scroll = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview, style="SEN.Vertical.TScrollbar")
         self.table.configure(yscrollcommand=scroll.set)
         self.table.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")

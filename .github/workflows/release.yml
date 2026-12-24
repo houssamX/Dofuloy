@@ -29,6 +29,8 @@ jobs:
           python -m nuitka --mode=standalone --msvc=latest --assume-yes-for-downloads `
             --enable-plugin=tk-inter --windows-console-mode=disable --windows-uac-admin `
             --output-dir=build --output-filename=Dofus-Tools.exe `
+            --windows-icon-from-ico=assets/dofuloy.ico `
+            --include-data-files=assets/dofuloy.png=assets/dofuloy.png `
             --include-data-dir=chasse/assets=chasse/assets `
             --include-data-dir=auto_end_round/assets=auto_end_round/assets `
             --include-data-files=claim_all_zaaps/routes.json=claim_all_zaaps/routes.json `
@@ -36,7 +38,7 @@ jobs:
       - name: Verify and package compiled files
         run: |
           $app = 'build/main.dist'
-          foreach ($required in @('Dofus-Tools.exe', 'chasse/assets/flag.png', 'claim_all_zaaps/routes.json')) {
+          foreach ($required in @('Dofus-Tools.exe', 'assets/dofuloy.png', 'chasse/assets/flag.png', 'claim_all_zaaps/routes.json')) {
             if (-not (Test-Path -LiteralPath (Join-Path $app $required))) { throw "Missing build file $required" }
           }
           $sources = Get-ChildItem -LiteralPath $app -Recurse -File |

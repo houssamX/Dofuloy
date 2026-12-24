@@ -26,13 +26,13 @@ ROUTE_FILE = Path(__file__).with_name("routes.json")
 PROGRESS_FILE = Path(__file__).with_name("progress.json")
 CHAT_CALIBRATION_FILE = Path(__file__).with_name("chat_calibration.json")
 BLACK = "#101216"
-PANEL = "#171A20"
-SOFT = "#20242B"
-BORDER = "#383D46"
+PANEL = "#1B2027"
+SOFT = "#242B33"
+BORDER = "#343B44"
 TEXT = "#F2F0EA"
 MUTED = "#A5ABB4"
-GOLD = "#D6B36A"
-GREEN = "#66D19E"
+ACCENT = "#BBDD75"
+GREEN = "#BBDD75"
 def read_routes(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, list) or not data:
@@ -94,39 +94,48 @@ class ClaimAllZaapsApp:
         self.root.after(250, self._drain_events)
 
     def _build(self):
-        header = tk.Frame(self.host, bg=BLACK, height=68)
-        header.pack(fill="x")
-        header.pack_propagate(False)
-        tk.Label(header, text="CLAIM ALL ZAAPS", bg=BLACK, fg=TEXT,
-                 font=("Segoe UI", 22, "bold"), anchor="w").pack(
-                     side="left", padx=28)
-        tk.Label(header, text="© houssamX", bg=BLACK, fg=MUTED,
-                 font=("Segoe UI", 10, "bold"), anchor="e").pack(
-                     side="right", padx=28)
-        tk.Frame(self.host, bg=GOLD, height=4).pack(fill="x")
+        style = ttk.Style(self.root)
+        style.theme_use("clam")
+        style.configure("Zaaps.TCombobox", fieldbackground="#13171C", background=SOFT,
+                        foreground=TEXT, arrowcolor=ACCENT, bordercolor=BORDER,
+                        lightcolor=BORDER, darkcolor=BORDER, padding=(8, 4))
+        style.map("Zaaps.TCombobox", fieldbackground=[("readonly", "#13171C")],
+                  foreground=[("readonly", TEXT)], selectbackground=[("readonly", "#13171C")],
+                  selectforeground=[("readonly", TEXT)])
+        style.configure("Zaaps.Vertical.TScrollbar", background=SOFT, troughcolor="#13171C",
+                        bordercolor="#13171C", lightcolor=SOFT, darkcolor=SOFT,
+                        arrowcolor=MUTED, borderwidth=0)
+        for option, value in (("background", "#13171C"), ("foreground", TEXT),
+                              ("selectBackground", "#34432A"), ("selectForeground", TEXT)):
+            self.root.option_add(f"*TCombobox*Listbox.{option}", value)
+
+        header = tk.Frame(self.host, bg=BLACK)
+        header.pack(fill="x", padx=24, pady=(18, 12))
+        tk.Label(header, text="◎", width=3, bg=SOFT, fg=ACCENT,
+                 font=("Segoe UI Symbol", 21), bd=0, padx=2, pady=4).pack(side="left")
+        tk.Label(header, text="Claim All Zaaps", bg=BLACK, fg=TEXT,
+                 font=("Segoe UI", 23, "bold")).pack(side="left", padx=13)
+        tk.Frame(self.host, bg=BORDER, height=1).pack(fill="x", padx=24)
 
         outer = tk.Frame(self.host, bg=BLACK)
-        outer.pack(fill="both", expand=True, padx=28, pady=(10, 22))
-        tk.Label(outer,
-                 text="Map packets identify your current map; map data resolves its X,Y. Arrival is confirmed from the game connection.",
-                 bg=BLACK, fg=MUTED, font=("Segoe UI", 10), anchor="w").pack(
-                     fill="x", pady=(3, 16))
-
+        outer.pack(fill="both", expand=True, padx=24, pady=(14, 18))
         setup = tk.Frame(outer, bg=BLACK)
         setup.pack(fill="x")
+        setup.grid_columnconfigure(0, weight=2)
+        setup.grid_columnconfigure(1, weight=1)
         game_box = tk.Frame(setup, bg=PANEL, highlightthickness=1,
                             highlightbackground=BORDER)
-        game_box.pack(side="left", fill="both", expand=True, padx=(0, 8))
-        tk.Label(game_box, text="1  GAME WINDOW", bg=PANEL, fg=GOLD,
+        game_box.grid(row=0, column=0, sticky="nsew", padx=(0, 7))
+        tk.Label(game_box, text="Game connection", bg=PANEL, fg=ACCENT,
                  font=("Segoe UI", 10, "bold"), anchor="w").pack(
                      fill="x", padx=14, pady=(10, 0))
-        tk.Label(game_box, textvariable=self.screen_text, bg=PANEL, fg=GOLD,
+        tk.Label(game_box, textvariable=self.screen_text, bg=PANEL, fg=ACCENT,
                  font=("Segoe UI", 9, "bold"), anchor="w").pack(
                      fill="x", padx=14, pady=(10, 5))
         window_actions = tk.Frame(game_box, bg=PANEL)
         window_actions.pack(fill="x", padx=14, pady=(0, 8))
         self._button(window_actions, "Find single game window", self.find_window)
-        self.capture_button = self._button(window_actions, "Start map capture", self.toggle_capture)
+        self.capture_button = self._button(window_actions, "Start map capture", self.toggle_capture, primary=True)
         tk.Label(game_box, textvariable=self.capture_text, bg=PANEL, fg=MUTED,
                  font=("Segoe UI", 9), anchor="w").pack(
                      fill="x", padx=14, pady=(0, 5))
@@ -134,20 +143,20 @@ class ClaimAllZaapsApp:
                  font=("Segoe UI", 9, "bold"), anchor="w").pack(
                      fill="x", padx=14, pady=(0, 3))
         self.flow_menu = ttk.Combobox(game_box, textvariable=self.flow_var,
-                                      state="readonly", width=38)
+                                      state="readonly", width=30, style="Zaaps.TCombobox")
         self.flow_menu.pack(fill="x", padx=14, pady=(0, 8), ipady=3)
         self.flow_menu.bind("<<ComboboxSelected>>", self._on_flow_selected)
-        tk.Label(game_box, text="Several windows: hover the right one and press F8. If no connection appears, reconnect or change map while capture is on.",
+        tk.Label(game_box, text="F8 selects a window. Change map if the connection list is empty.",
                  bg=PANEL, fg=MUTED, font=("Segoe UI", 9), anchor="w").pack(
                      fill="x", padx=14, pady=(0, 12))
 
         chat_box = tk.Frame(setup, bg=PANEL, highlightthickness=1,
                             highlightbackground=BORDER)
-        chat_box.pack(side="left", fill="both", expand=True, padx=(8, 0))
-        tk.Label(chat_box, text="2  CHAT INPUT", bg=PANEL, fg=GOLD,
+        chat_box.grid(row=0, column=1, sticky="nsew", padx=(7, 0))
+        tk.Label(chat_box, text="Chat calibration", bg=PANEL, fg=ACCENT,
                  font=("Segoe UI", 10, "bold"), anchor="w").pack(
                      fill="x", padx=14, pady=(10, 0))
-        tk.Label(chat_box, textvariable=self.chat_text, bg=PANEL, fg=GOLD,
+        tk.Label(chat_box, textvariable=self.chat_text, bg=PANEL, fg=ACCENT,
                  font=("Segoe UI", 9, "bold"), anchor="w").pack(
                      fill="x", padx=14, pady=(10, 5))
         tk.Label(chat_box, text="Hover the left and right ends of chat; press F9 and F10.",
@@ -159,38 +168,43 @@ class ClaimAllZaapsApp:
         route_box.pack(fill="both", expand=True, pady=(12, 0))
         header = tk.Frame(route_box, bg=PANEL)
         header.pack(fill="x", padx=14, pady=(10, 5))
-        self._section(header, "3  FIXED ROUTE · CLICK A ROW TO CHECK OR UNCHECK")
+        self._section(header, "Zaap route")
+        self.route_count = tk.StringVar(master=self.root)
+        tk.Label(header, textvariable=self.route_count, bg=PANEL, fg=ACCENT,
+                 font=("Segoe UI", 10, "bold")).pack(side="right")
+        tk.Label(header, text="Click a row to toggle it", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(side="left", padx=14)
         list_wrap = tk.Frame(route_box, bg=PANEL)
         list_wrap.pack(fill="both", expand=True, padx=14, pady=(0, 10))
-        self.route_list = tk.Listbox(list_wrap, bg=SOFT, fg=TEXT,
-                                     selectbackground="#51452F", selectforeground=TEXT,
-                                     relief="flat", bd=0, font=("Segoe UI", 9),
+        self.route_list = tk.Listbox(list_wrap, bg="#13171C", fg=TEXT,
+                                     selectbackground="#34432A", selectforeground=TEXT,
+                                     relief="flat", bd=0, highlightthickness=0, font=("Segoe UI", 10),
                                      height=8, activestyle="none")
-        scrollbar = ttk.Scrollbar(list_wrap, orient="vertical", command=self.route_list.yview)
+        scrollbar = ttk.Scrollbar(list_wrap, orient="vertical", command=self.route_list.yview, style="Zaaps.Vertical.TScrollbar")
         self.route_list.configure(yscrollcommand=scrollbar.set)
         self.route_list.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
         self.route_list.bind("<Button-1>", self.toggle_route_item)
 
-        location_row = tk.Frame(outer, bg=BLACK)
+        location_row = tk.Frame(outer, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
         location_row.pack(fill="x", pady=(12, 0))
         self.current_label = tk.Label(location_row, textvariable=self.current_text,
-                                      bg=BLACK, fg=GREEN,
+                                      bg=PANEL, fg=GREEN,
                                       font=("Segoe UI", 10, "bold"), anchor="w")
-        self.current_label.pack(side="left", padx=8, anchor="w")
+        self.current_label.pack(side="left", padx=12, pady=6, anchor="w")
         self.ready_label = tk.Label(location_row, textvariable=self.ready_text,
-                                    bg=BLACK, fg=GOLD,
+                                    bg=PANEL, fg=ACCENT,
                                     font=("Segoe UI", 10, "bold"), anchor="e")
-        self.ready_label.pack(side="right", padx=8, anchor="e")
+        self.ready_label.pack(side="right", padx=12, pady=6, anchor="e")
 
         controls = tk.Frame(outer, bg=BLACK)
         controls.pack(fill="x", pady=(12, 0))
-        self.start_button = self._button(controls, "Start", self.start)
+        self.start_button = self._button(controls, "Start", self.start, primary=True)
         self.pause_button = self._button(controls, "Pause", self.toggle_pause)
         self.pause_button.configure(state="disabled")
         self.skip_button = self._button(controls, "Skip", self.skip_current)
         self.skip_button.configure(state="disabled")
-        self.stop_button = self._button(controls, "Stop", self.stop)
+        self.stop_button = self._button(controls, "Stop", self.stop, danger=True)
         self.stop_button.configure(state="disabled")
         self._button(controls, "Reset", self.reset_progress)
         tk.Label(controls, text="Ctrl+Alt+S stops; progress is saved.", bg=BLACK, fg=MUTED,
@@ -202,24 +216,30 @@ class ClaimAllZaapsApp:
 
     @staticmethod
     def _section(parent, title):
-        tk.Label(parent, text=title, bg=parent.cget("bg"), fg=GOLD,
+        tk.Label(parent, text=title, bg=parent.cget("bg"), fg=ACCENT,
                  font=("Segoe UI", 10, "bold"), anchor="w").pack(side="left")
 
     @staticmethod
-    def _button(parent, label, command):
+    def _button(parent, label, command, *, primary=False, danger=False):
         button = tk.Button(parent, text=label, command=command,
-                           bg=GOLD, fg="#19170F", activebackground="#BD9950",
+                           bg=ACCENT if primary else SOFT,
+                           fg="#141B12" if primary else "#F1ACA4" if danger else TEXT,
+                           activebackground="#D0EB98" if primary else BORDER,
+                           disabledforeground=MUTED,
                            relief="flat", bd=0, font=("Segoe UI", 9, "bold"),
                            padx=12, pady=7, cursor="hand2")
         button.pack(side="left", padx=(0, 8))
         return button
 
     def _render_route(self):
+        self.route_count.set(f"{len(self.visited)} / {len(self.routes)} visited")
         self.route_list.delete(0, "end")
         pending = self._next_route_index()
         for i, row in enumerate(self.routes):
             mark = "✓" if i in self.visited else ("▶" if i == pending else "○")
             self.route_list.insert("end", f"{mark}  {i + 1:02d}. {row['name']}   [{row['x']},{row['y']}]   · {row['phase']}")
+            color = ACCENT if i == pending else MUTED if i in self.visited else TEXT
+            self.route_list.itemconfigure(i, fg=color, bg="#1B2027" if i % 2 else "#13171C")
         if pending is not None:
             self.route_list.see(pending)
 

@@ -13,6 +13,9 @@ except Exception:
     pass
 
 import tkinter as tk
+from PIL import Image, ImageTk
+
+from dashboard import GREEN as LAUNCHER_GREEN, build_dashboard
 import updates
 import window_placement
 
@@ -35,7 +38,7 @@ class Hub:
     def __init__(self):
         self.root = tk.Tk()
         self.root.withdraw()
-        self.root.title("Dofus Tools — © houssamX")
+        self.root.title("Dofuloy")
         self.root.minsize(1100, 680)
         self.root.configure(bg=BLACK)
         ttk.Style(self.root).theme_use("clam")
@@ -54,17 +57,23 @@ class Hub:
         self._loading_skip_enutrosor = False
         self.skip_enutrosor_guest = None
         self._loading_skip_enutrosor_guest = False
-        self.page = "home"
         self._restoring = True
         self._save_job = None
         self._checking_updates = False
+        with Image.open(ROOT / "assets" / "dofuloy.png") as logo:
+            logo = logo.crop(logo.getbbox())
+            logo.thumbnail((75, 75), Image.Resampling.LANCZOS)
+            self.brand_logo = ImageTk.PhotoImage(logo, master=self.root)
+            logo.thumbnail((34, 34), Image.Resampling.LANCZOS)
+            self.sidebar_logo = ImageTk.PhotoImage(logo, master=self.root)
+        self.root.iconphoto(True, self.sidebar_logo, self.brand_logo)
         self._build()
-        self.show_home()
         self.root.geometry("1280x760")
         self.root.deiconify()
         self.root.update_idletasks()
         self._style_native_titlebar()
         window_placement.restore(self.root, STATE_PATH)
+        self.show_dashboard()
         self.root.after(50, self._finish_restore)
         self.root.bind("<Configure>", self._on_move, add="+")
         if "__compiled__" not in globals():
@@ -109,7 +118,7 @@ class Hub:
     def _style_native_titlebar(self):
         """Blend the Windows title bar into the app while keeping system controls."""
         try:
-            hwnd = ctypes.c_void_p(self.root.winfo_id())
+            hwnd = ctypes.c_void_p(window_placement.native_window_handle(self.root))
             dwm = ctypes.windll.dwmapi.DwmSetWindowAttribute
             dwm.argtypes = [
                 ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint
@@ -122,7 +131,7 @@ class Hub:
                            ctypes.sizeof(native_value)) == 0
 
             # Dark caption mode is exposed under attribute 20 on current Windows
-            # releases and 19 on earlier Windows 11 builds.
+            # releases and 19 on older builds.
             if not set_attribute(20, 1):
                 set_attribute(19, 1)
 
@@ -306,23 +315,22 @@ class Hub:
 
     def _build(self):
         self.sidebar = tk.Frame(self.root, bg=PANEL, width=220, highlightthickness=1, highlightbackground=BORDER)
-        self.sidebar.pack(side="left", fill="y")
         self.sidebar.pack_propagate(False)
 
         brand = tk.Frame(self.sidebar, bg=PANEL)
         brand.pack(fill="x", padx=16, pady=(22, 8))
-        tk.Label(brand, text="DOFUS", bg=PANEL, fg=TEXT, font=("Segoe UI", 20, "bold"), anchor="w").pack(fill="x")
-        tk.Label(brand, text="Your scripts in one place", bg=PANEL, fg=MUTED, font=("Segoe UI", 10), anchor="w").pack(fill="x")
-        tk.Frame(self.sidebar, bg=RED, height=3).pack(fill="x", padx=16, pady=(12, 18))
+        tk.Label(brand, image=self.sidebar_logo, bg=PANEL, bd=0).pack(side="left", padx=(0, 9))
+        tk.Label(brand, text="Dofuloy", bg=PANEL, fg=TEXT,
+                 font=("Segoe UI", 20, "bold"), anchor="w").pack(side="left")
+        tk.Frame(self.sidebar, bg=BORDER, height=1).pack(fill="x", padx=16, pady=(14, 15))
 
         self.nav_buttons = {}
-        self._nav_button("home", "Home", self.show_home)
+        self.nav_accents = {}
+        self._nav_button("dashboard", "‹  All tools", self.show_dashboard)
         self._nav_button("chasse", "Chasse", self.show_chasse)
         self._nav_button("auto_end_round", "Auto End Round", self.show_auto_end_round)
         self._nav_button("claim_all_zaaps", "Claim All Zaaps", self.show_claim_all_zaaps)
         self._nav_button("skip_enutrosor", "Skip Enutrosor", self.show_skip_enutrosor)
-        self._nav_button("soon_farm", "Farms — soon", None, enabled=False)
-        self._nav_button("soon_fight", "Combat — soon", None, enabled=False)
 
         self.update_button = tk.Button(
             self.sidebar, text="Check for updates", command=lambda: self.check_for_updates(manual=True),
@@ -334,7 +342,7 @@ class Hub:
 
         tk.Label(
             self.sidebar,
-            text="© houssamX\nAdd more scripts later\nfrom this same menu",
+            text="© houssamX",
             bg=PANEL,
             fg=MUTED,
             font=("Segoe UI", 9),
@@ -347,43 +355,32 @@ class Hub:
         self.content.grid_rowconfigure(0, weight=1)
         self.content.grid_columnconfigure(0, weight=1)
 
-        self.home = tk.Frame(self.content, bg=BLACK)
         self.chasse_host = tk.Frame(self.content, bg=BLACK)
         self.auto_end_round_host = tk.Frame(self.content, bg=BLACK)
         self.claim_all_zaaps_host = tk.Frame(self.content, bg=BLACK)
         self.skip_enutrosor_host = tk.Frame(self.content, bg=BLACK)
-        self.home.grid(row=0, column=0, sticky="nsew")
         self.chasse_host.grid(row=0, column=0, sticky="nsew")
         self.auto_end_round_host.grid(row=0, column=0, sticky="nsew")
         self.claim_all_zaaps_host.grid(row=0, column=0, sticky="nsew")
         self.skip_enutrosor_host.grid(row=0, column=0, sticky="nsew")
-        auto_header_space = tk.Frame(self.auto_end_round_host, bg=BLACK, height=68)
-        auto_header_space.pack(fill="x")
-        auto_header_space.pack_propagate(False)
-        tk.Label(auto_header_space, text="AUTO END ROUND", bg=BLACK, fg=TEXT,
-                 font=("Segoe UI", 21, "bold"), anchor="w").pack(
-                     side="left", padx=26, pady=12)
-        tk.Label(auto_header_space, text="© houssamX", bg=BLACK, fg=MUTED,
-                 font=("Segoe UI", 10, "bold"), anchor="e").pack(
-                     side="right", padx=26, pady=12)
-        tk.Frame(self.auto_end_round_host, bg=RED, height=4).pack(fill="x")
+        self._tool_heading(self.auto_end_round_host, "Auto End Round", "↻")
         role_bar = tk.Frame(self.auto_end_round_host, bg=BLACK)
-        role_bar.pack(fill="x", padx=26, pady=(10, 0))
+        role_bar.pack(fill="x", padx=26, pady=(12, 0))
         self.local_mode_button = tk.Button(
             role_bar, text="LOCAL", command=lambda: self.show_auto_end_round_mode("local"),
-            bg=RED, fg=ON_RED, activebackground="#BD9950", relief="flat", bd=0,
+            bg=LAUNCHER_GREEN, fg="#141B12", activebackground="#D0EB98", relief="flat", bd=0,
             font=("Segoe UI", 10, "bold"), padx=22, pady=8, cursor="hand2")
         self.local_mode_button.pack(side="left")
         tk.Frame(role_bar, bg=BORDER, width=1, height=30).pack(
             side="left", padx=18, pady=2)
         self.host_mode_button = tk.Button(
             role_bar, text="HOST", command=lambda: self.show_auto_end_round_mode("host"),
-            bg=SOFT, fg=TEXT, activebackground=RED, relief="flat", bd=0,
+            bg=SOFT, fg=TEXT, activebackground="#303943", relief="flat", bd=0,
             font=("Segoe UI", 10, "bold"), padx=22, pady=8, cursor="hand2")
         self.host_mode_button.pack(side="left", padx=(0, 8))
         self.guest_mode_button = tk.Button(
             role_bar, text="GUEST", command=lambda: self.show_auto_end_round_mode("guest"),
-            bg=SOFT, fg=TEXT, activebackground=RED, relief="flat", bd=0,
+            bg=SOFT, fg=TEXT, activebackground="#303943", relief="flat", bd=0,
             font=("Segoe UI", 10, "bold"), padx=22, pady=8, cursor="hand2")
         self.guest_mode_button.pack(side="left")
         mode_content = tk.Frame(self.auto_end_round_host, bg=BLACK)
@@ -394,28 +391,19 @@ class Hub:
         self.auto_end_round_controller_content.place(relx=0, rely=0, relwidth=1, relheight=1)
         self.auto_end_round_guest_content.place(relx=0, rely=0, relwidth=1, relheight=1)
         self.auto_end_round_local_content.place(relx=0, rely=0, relwidth=1, relheight=1)
-        skip_header = tk.Frame(self.skip_enutrosor_host, bg=BLACK, height=68)
-        skip_header.pack(fill="x")
-        skip_header.pack_propagate(False)
-        tk.Label(skip_header, text="SKIP ENUTROSOR", bg=BLACK, fg=TEXT,
-                 font=("Segoe UI", 21, "bold"), anchor="w").pack(
-                     side="left", padx=26, pady=12)
-        tk.Label(skip_header, text="© houssamX", bg=BLACK, fg=MUTED,
-                 font=("Segoe UI", 10, "bold"), anchor="e").pack(
-                     side="right", padx=26, pady=12)
-        tk.Frame(self.skip_enutrosor_host, bg=RED, height=4).pack(fill="x")
+        self._tool_heading(self.skip_enutrosor_host, "Skip Enutrosor", "⇄")
         skip_role_bar = tk.Frame(self.skip_enutrosor_host, bg=BLACK)
-        skip_role_bar.pack(fill="x", padx=26, pady=(10, 0))
+        skip_role_bar.pack(fill="x", padx=26, pady=(12, 0))
         self.skip_host_mode_button = tk.Button(
             skip_role_bar, text="HOST",
             command=lambda: self.show_skip_enutrosor_mode("host"),
-            bg=RED, fg=ON_RED, activebackground="#BD9950", relief="flat", bd=0,
+            bg=LAUNCHER_GREEN, fg="#141B12", activebackground="#D0EB98", relief="flat", bd=0,
             font=("Segoe UI", 10, "bold"), padx=22, pady=8, cursor="hand2")
         self.skip_host_mode_button.pack(side="left", padx=(0, 8))
         self.skip_guest_mode_button = tk.Button(
             skip_role_bar, text="GUEST",
             command=lambda: self.show_skip_enutrosor_mode("guest"),
-            bg=SOFT, fg=TEXT, activebackground=RED, relief="flat", bd=0,
+            bg=SOFT, fg=TEXT, activebackground="#303943", relief="flat", bd=0,
             font=("Segoe UI", 10, "bold"), padx=22, pady=8, cursor="hand2")
         self.skip_guest_mode_button.pack(side="left")
         skip_mode_content = tk.Frame(self.skip_enutrosor_host, bg=BLACK)
@@ -424,138 +412,72 @@ class Hub:
         self.skip_enutrosor_guest_content = tk.Frame(skip_mode_content, bg=BLACK)
         self.skip_enutrosor_controller_content.place(relx=0, rely=0, relwidth=1, relheight=1)
         self.skip_enutrosor_guest_content.place(relx=0, rely=0, relwidth=1, relheight=1)
-        self._build_home()
 
-    def _nav_button(self, key, text, command, enabled=True):
+        self.dashboard = build_dashboard(self.content, self.brand_logo, (
+            ("Chasse", "Treasure hunts and Phorreur clues", "✦", self.show_chasse),
+            ("Claim All Zaaps", "Follow and track a Zaap route", "◎", self.show_claim_all_zaaps),
+            ("Auto End Round", "Watch the end-turn button on this PC", "↻", self.show_auto_end_round),
+            ("End Round Host", "Control end-turn guests over LAN", "⌘", lambda: self.show_auto_end_round("host")),
+            ("Skip Enutrosor Host", "Launch click sequences on LAN guests", "▸", self.show_skip_enutrosor),
+            ("Skip Enutrosor Guest", "Connect this PC to a sequence host", "⇄", lambda: self.show_skip_enutrosor("guest")),
+        ))
+
+    @staticmethod
+    def _tool_heading(parent, title, symbol):
+        header = tk.Frame(parent, bg=BLACK)
+        header.pack(fill="x", padx=24, pady=(18, 12))
+        tk.Label(header, text=symbol, width=3, height=1, bg=SOFT, fg=LAUNCHER_GREEN,
+                 font=("Segoe UI Symbol", 21), bd=0, padx=2, pady=4).pack(side="left")
+        tk.Label(header, text=title, bg=BLACK, fg=TEXT,
+                 font=("Segoe UI", 23, "bold")).pack(side="left", padx=13)
+        tk.Frame(parent, bg=BORDER, height=1).pack(fill="x", padx=24)
+
+    def _nav_button(self, key, text, command):
+        row = tk.Frame(self.sidebar, bg=PANEL)
+        row.pack(fill="x", padx=12, pady=3)
+        accent = tk.Frame(row, width=3, bg=PANEL)
+        accent.pack(side="left", fill="y")
         btn = tk.Button(
-            self.sidebar,
-            text=text,
-            command=command if enabled else (lambda: None),
-            bg=SOFT if enabled else "#252930",
-            fg=TEXT if enabled else "#747A83",
-            activebackground=RED,
-            activeforeground=ON_RED,
-            disabledforeground="#747A83",
-            relief="flat",
-            bd=0,
-            highlightthickness=1,
-            highlightbackground=BORDER,
-            font=("Segoe UI", 11, "bold"),
-            anchor="w",
-            padx=16,
-            cursor="hand2" if enabled else "arrow",
-            state="normal" if enabled else "disabled",
+            row, text=text, command=command, bg=PANEL, fg=TEXT,
+            activebackground=SOFT, activeforeground=LAUNCHER_GREEN,
+            relief="flat", bd=0, highlightthickness=1,
+            highlightbackground=PANEL, highlightcolor=LAUNCHER_GREEN,
+            font=("Segoe UI", 11, "bold"), anchor="w", padx=13,
+            cursor="hand2",
         )
-        btn.pack(fill="x", padx=12, pady=4, ipady=10)
+        btn.pack(side="left", fill="x", expand=True, ipady=9)
         self.nav_buttons[key] = btn
+        self.nav_accents[key] = accent
+        btn.bind("<Enter>", lambda _event: btn.configure(bg=SOFT))
+        btn.bind("<Leave>", lambda _event: self._style_nav_item(key))
+
+    def _style_nav_item(self, key):
+        active = self.page == key
+        self.nav_buttons[key].configure(bg=SOFT if active else PANEL,
+                                        fg=LAUNCHER_GREEN if active else TEXT)
+        self.nav_accents[key].configure(bg=LAUNCHER_GREEN if active else PANEL)
 
     def _highlight(self, key):
-        for name, btn in self.nav_buttons.items():
-            if str(btn["state"]) == "disabled":
-                continue
-            btn.configure(bg=RED if name == key else SOFT, fg=ON_RED if name == key else TEXT)
+        self.page = key
+        for name in self.nav_buttons:
+            self._style_nav_item(name)
 
-    def _build_home(self):
-        inner = tk.Frame(self.home, bg=BLACK)
-        inner.pack(fill="both", expand=True, padx=40, pady=36)
-        tk.Label(inner, text="Welcome", bg=BLACK, fg=TEXT, font=("Segoe UI", 28, "bold"), anchor="w").pack(fill="x")
-        tk.Label(
-            inner,
-            text="This is your personal hub. Pick a script from the menu on the left.",
-            bg=BLACK,
-            fg=MUTED,
-            font=("Segoe UI", 12),
-            anchor="w",
-        ).pack(fill="x", pady=(6, 28))
-
-        card = tk.Frame(inner, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
-        card.pack(fill="x", pady=8)
-        tk.Label(card, text="Chasse", bg=PANEL, fg=RED, font=("Segoe UI", 16, "bold"), anchor="w").pack(fill="x", padx=18, pady=(16, 0))
-        tk.Label(
-            card,
-            text="Treasure hunt automation: capture, travel, place flags, and VALIDER.",
-            bg=PANEL,
-            fg=MUTED,
-            font=("Segoe UI", 11),
-            anchor="w",
-            wraplength=700,
-            justify="left",
-        ).pack(fill="x", padx=18, pady=(4, 12))
-        tk.Button(
-            card,
-            text="Open Chasse",
-            command=self.show_chasse,
-            bg=RED,
-            fg=ON_RED,
-            activebackground="#BD9950",
-            activeforeground=ON_RED,
-            relief="flat",
-            font=("Segoe UI", 11, "bold"),
-            cursor="hand2",
-            padx=18,
-            pady=8,
-        ).pack(anchor="w", padx=18, pady=(0, 18))
-
-        skip_card = tk.Frame(inner, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
-        skip_card.pack(fill="x", pady=8)
-        tk.Label(skip_card, text="Skip Enutrosor", bg=PANEL, fg=RED,
-                 font=("Segoe UI", 16, "bold"), anchor="w").pack(
-                     fill="x", padx=18, pady=(16, 0))
-        tk.Label(
-            skip_card,
-            text="Host sends a click to every connected guest. Each guest moves like a person to a saved point.",
-            bg=PANEL, fg=MUTED, font=("Segoe UI", 11), anchor="w",
-            wraplength=700, justify="left",
-        ).pack(fill="x", padx=18, pady=(4, 12))
-        tk.Button(
-            skip_card, text="Open Skip Enutrosor", command=self.show_skip_enutrosor,
-            bg=RED, fg=ON_RED, activebackground="#BD9950", activeforeground=ON_RED,
-            relief="flat", font=("Segoe UI", 11, "bold"), cursor="hand2",
-            padx=18, pady=8,
-        ).pack(anchor="w", padx=18, pady=(0, 18))
-
-        soon = tk.Frame(inner, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
-        soon.pack(fill="x", pady=8)
-        tk.Label(soon, text="Coming later", bg=PANEL, fg=TEXT, font=("Segoe UI", 16, "bold"), anchor="w").pack(fill="x", padx=18, pady=(16, 0))
-        tk.Label(
-            soon,
-            text="When you add another script (farm, combat, or anything else), it will show up here as a new option.",
-            bg=PANEL,
-            fg=MUTED,
-            font=("Segoe UI", 11),
-            anchor="w",
-            wraplength=700,
-            justify="left",
-        ).pack(fill="x", padx=18, pady=(4, 18))
-
-        tips = tk.Frame(inner, bg=SOFT, highlightthickness=1, highlightbackground=RED)
-        tips.pack(fill="x", pady=12)
-        tk.Label(tips, text="How to run Chasse", bg=SOFT, fg=RED,
-                 font=("Segoe UI", 13, "bold"), anchor="w").pack(
-                     fill="x", padx=18, pady=(12, 4))
-        tk.Label(
-            tips,
-            text="1. Open Dofus. Run start.bat as Administrator. Npcap and Tesseract are required.\n2. Open Chasse and click Start capture. With many game windows, point at yours, press F8, then click Start capture. Wait for Capture ON.\n3. Start a hunt in Dofus. The Game connection list appears after game data is detected. If the hunt was already active, reconnect your character while capture is ON. Wait for HUNT in the log.\n4. Set F9 and F10 at the two ends of chat. Set F12 over VALIDER. Select the Game connection, then click Go. Leave Start X/Y empty.\n5. Chasse finds clues, travels, places flags, and checks each action. Follow the prompt for special clues. Finish the last validation and fight yourself. Press Ctrl+Alt+S to stop.",
-            bg=SOFT,
-            fg=TEXT,
-            font=("Segoe UI", 10),
-            anchor="w",
-            wraplength=700,
-            justify="left",
-        ).pack(fill="x", padx=18, pady=(0, 12))
-
-    def show_home(self):
+    def show_dashboard(self):
         self._stop_claim_all_zaaps()
         if self.chasse is not None:
             self.chasse.halt()
             self.chasse.unbind_keys()
-        self.page = "home"
-        self._highlight("home")
-        self.home.lift()
+        self.page = "dashboard"
+        self.sidebar.pack_forget()
+        self.dashboard.lift()
+
+    def _show_tool_sidebar(self):
+        if not self.sidebar.winfo_manager():
+            self.sidebar.pack(side="left", fill="y", before=self.content)
 
     def show_chasse(self):
+        self._show_tool_sidebar()
         self._stop_claim_all_zaaps()
-        self.page = "chasse"
         self._highlight("chasse")
         self.chasse_host.lift()
         self.root.update_idletasks()
@@ -568,18 +490,18 @@ class Hub:
         self.chasse.bind_keys()
         self.chasse.start_loop()
 
-    def show_auto_end_round(self):
+    def show_auto_end_round(self, mode="local"):
+        self._show_tool_sidebar()
         self._stop_claim_all_zaaps()
-        self.page = "auto_end_round"
         self._highlight("auto_end_round")
         self.auto_end_round_host.lift()
         self.root.update_idletasks()
-        self.show_auto_end_round_mode("local")
+        self.show_auto_end_round_mode(mode)
 
     def show_claim_all_zaaps(self):
+        self._show_tool_sidebar()
         if self.chasse is not None:
             self.chasse.shutdown()
-        self.page = "claim_all_zaaps"
         self._highlight("claim_all_zaaps")
         self.claim_all_zaaps_host.lift()
         self.root.update_idletasks()
@@ -587,24 +509,24 @@ class Hub:
         if self.claim_all_zaaps is not None:
             self.claim_all_zaaps.activate()
 
-    def show_skip_enutrosor(self):
+    def show_skip_enutrosor(self, mode="host"):
+        self._show_tool_sidebar()
         self._stop_claim_all_zaaps()
         if self.chasse is not None:
             self.chasse.halt()
             self.chasse.unbind_keys()
-        self.page = "skip_enutrosor"
         self._highlight("skip_enutrosor")
         self.skip_enutrosor_host.lift()
         self.root.update_idletasks()
-        self.show_skip_enutrosor_mode("host")
+        self.show_skip_enutrosor_mode(mode)
 
     def show_skip_enutrosor_mode(self, mode):
         self.skip_host_mode_button.configure(
-            bg=RED if mode == "host" else SOFT,
-            fg=ON_RED if mode == "host" else TEXT)
+            bg=LAUNCHER_GREEN if mode == "host" else SOFT,
+            fg="#141B12" if mode == "host" else TEXT)
         self.skip_guest_mode_button.configure(
-            bg=RED if mode == "guest" else SOFT,
-            fg=ON_RED if mode == "guest" else TEXT)
+            bg=LAUNCHER_GREEN if mode == "guest" else SOFT,
+            fg="#141B12" if mode == "guest" else TEXT)
         if mode == "guest":
             self.skip_enutrosor_guest_content.lift()
             self._ensure_skip_enutrosor_guest()
@@ -623,8 +545,8 @@ class Hub:
         buttons = {"host": self.host_mode_button, "guest": self.guest_mode_button,
                    "local": self.local_mode_button}
         for name, button in buttons.items():
-            button.configure(bg=RED if name == mode else SOFT,
-                             fg=ON_RED if name == mode else TEXT)
+            button.configure(bg=LAUNCHER_GREEN if name == mode else SOFT,
+                             fg="#141B12" if name == mode else TEXT)
         if mode == "guest":
             self.auto_end_round_guest_content.lift()
             self._ensure_auto_end_round_guest()

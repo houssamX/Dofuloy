@@ -36,7 +36,7 @@ class WINDOWPLACEMENT(ctypes.Structure):
     ]
 
 
-def _hwnd(root):
+def native_window_handle(root):
     root.update_idletasks()
     client = int(root.winfo_id())
     frame = user32.GetAncestor(client, GA_ROOT)
@@ -62,7 +62,7 @@ def _visible(left, top, right, bottom):
 
 
 def save(root, path: Path):
-    hwnd = _hwnd(root)
+    hwnd = native_window_handle(root)
     placement = WINDOWPLACEMENT()
     placement.length = ctypes.sizeof(WINDOWPLACEMENT)
     if not user32.GetWindowPlacement(hwnd, ctypes.byref(placement)):
@@ -98,7 +98,7 @@ def restore(root, path: Path) -> bool:
         return False
     if show_cmd == SW_SHOWMINIMIZED:
         show_cmd = SW_SHOWNORMAL
-    hwnd = _hwnd(root)
+    hwnd = native_window_handle(root)
     placement = WINDOWPLACEMENT()
     placement.length = ctypes.sizeof(WINDOWPLACEMENT)
     user32.GetWindowPlacement(hwnd, ctypes.byref(placement))

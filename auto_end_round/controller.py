@@ -13,12 +13,12 @@ import tkinter as tk
 from tkinter import ttk
 
 BG = "#101216"
-PANEL = "#171A20"
-SOFT = "#20242B"
-BORDER = "#383D46"
+PANEL = "#1B2027"
+SOFT = "#242B33"
+BORDER = "#343B44"
 TEXT = "#F2F0EA"
 MUTED = "#A5ABB4"
-GOLD = "#D6B36A"
+ACCENT = "#BBDD75"
 PORT = 8765
 
 
@@ -80,11 +80,15 @@ class ControllerApp:
         self.host.configure(bg=BG)
         style = ttk.Style(self.root)
         style.theme_use("clam")
+        style.configure("AER.Vertical.TScrollbar", background=SOFT, troughcolor="#13171C",
+                        bordercolor="#13171C", lightcolor=SOFT, darkcolor=SOFT,
+                        arrowcolor=MUTED, relief="flat", borderwidth=0)
+        style.map("AER.Vertical.TScrollbar", background=[("active", BORDER)])
         style.configure("AER.Treeview", background=PANEL, fieldbackground=PANEL,
                         foreground=TEXT, rowheight=30, bordercolor=BORDER)
         style.configure("AER.Treeview.Heading", background=SOFT,
-                        foreground=GOLD, relief="flat")
-        style.map("AER.Treeview", background=[("selected", "#51452F")],
+                        foreground=ACCENT, relief="flat")
+        style.map("AER.Treeview", background=[("selected", "#34432A")],
                   foreground=[("selected", TEXT)])
 
         outer = tk.Frame(self.host, bg=BG)
@@ -99,14 +103,16 @@ class ControllerApp:
             tk.Label(blank_header, text="© houssamX", bg=BG, fg=MUTED,
                      font=("Segoe UI", 10, "bold"), anchor="e").pack(
                          side="right", padx=4, pady=12)
-            tk.Frame(outer, bg=GOLD, height=4).pack(fill="x", pady=(0, 10))
+            tk.Frame(outer, bg=ACCENT, height=4).pack(fill="x", pady=(0, 10))
         tk.Label(outer, text="Connect each device agent, then start or stop selected PCs",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 11), anchor="w").pack(
-                     fill="x", pady=(2, 16))
+                 bg=BG, fg=MUTED, font=("Segoe UI", 10), anchor="w").pack(
+                     fill="x", pady=(0, 8))
 
         info = tk.Frame(outer, bg=PANEL, highlightthickness=1,
                         highlightbackground=BORDER)
         info.pack(fill="x", pady=(0, 12))
+        tk.Label(info, text="LAN connection", bg=PANEL, fg=ACCENT,
+                 font=("Segoe UI", 12, "bold"), anchor="w").pack(fill="x", padx=14, pady=(8, 0))
         self.network_text = tk.StringVar(value="Starting controller…")
         tk.Label(info, textvariable=self.network_text, bg=PANEL, fg=TEXT,
                  font=("Segoe UI", 10), anchor="w").pack(
@@ -123,12 +129,16 @@ class ControllerApp:
         token_entry.insert(0, self.token)
         token_entry.configure(state="readonly")
         tk.Button(token_row, text="Copy token", command=self._copy_token,
-                  bg=GOLD, fg="#19170F", activebackground="#BD9950",
+                  bg=ACCENT, fg="#141B12", activebackground="#D0EB98",
                   relief="flat", bd=0, font=("Segoe UI", 9, "bold"),
                   padx=12, pady=4, cursor="hand2").pack(side="left", padx=(8, 0))
 
-        table_frame = tk.Frame(outer, bg=BG)
-        table_frame.pack(fill="both", expand=True)
+        devices = tk.Frame(outer, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
+        devices.pack(fill="both", expand=True, pady=(8, 0))
+        tk.Label(devices, text="Connected devices", bg=PANEL, fg=ACCENT,
+                 font=("Segoe UI", 12, "bold"), anchor="w").pack(fill="x", padx=13, pady=(8, 5))
+        table_frame = tk.Frame(devices, bg=PANEL)
+        table_frame.pack(fill="both", expand=True, padx=12)
         columns = ("device", "state", "target", "green", "clicks", "seen")
         self.table = ttk.Treeview(table_frame, columns=columns, show="headings",
                                   style="AER.Treeview", selectmode="extended")
@@ -139,25 +149,26 @@ class ControllerApp:
         ):
             self.table.heading(col, text=title)
             self.table.column(col, width=width, anchor="w" if col in ("device", "state") else "center")
-        scroll = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview)
+        scroll = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview,
+                               style="AER.Vertical.TScrollbar")
         self.table.configure(yscrollcommand=scroll.set)
         self.table.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
 
         controls = tk.Frame(outer, bg=BG)
-        controls.pack(fill="x", pady=(14, 0))
+        controls.pack(side="bottom", before=devices, fill="x", pady=(10, 0))
         self._button(controls, "Start selected", lambda: self._set_selected(True))
         self._button(controls, "Stop selected", lambda: self._set_selected(False))
         self._button(controls, "Start all online", lambda: self._set_all(True))
         self._button(controls, "Stop all", lambda: self._set_all(False))
         self.status = tk.StringVar(value="Waiting for devices to connect.")
         tk.Label(outer, textvariable=self.status, bg=BG, fg=MUTED,
-                 font=("Segoe UI", 9), anchor="w").pack(fill="x", pady=(10, 0))
+                 font=("Segoe UI", 9), anchor="w").pack(side="bottom", before=controls, fill="x", pady=(7, 0))
 
     @staticmethod
     def _button(parent, text, command):
         tk.Button(parent, text=text, command=command, bg=SOFT, fg=TEXT,
-                  activebackground=GOLD, activeforeground="#19170F",
+                  activebackground=ACCENT, activeforeground="#141B12",
                   relief="flat", bd=0, font=("Segoe UI", 10, "bold"),
                   padx=12, pady=8, cursor="hand2").pack(side="left", padx=(0, 8))
 
