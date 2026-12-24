@@ -4,12 +4,14 @@ Windows tools for treasure hunts, Zaap routes, and LAN controls.
 
 ## Run from source
 
-Install Python 3.11 or newer. Chasse requires Npcap and Tesseract OCR. Claim All Zaaps requires Npcap, and Auto End Round requires Tesseract OCR.
+- [Python 3.11 or newer](https://www.python.org/downloads/) to run from source.
+- [Npcap](https://npcap.com/#download) for Chasse and Claim All Zaaps.
+- [Tesseract OCR](https://github.com/tesseract-ocr/tesseract/releases/tag/5.5.6) for Chasse and Auto End Round.
 
 1. Run `install.bat`.
 2. Run `start.bat` as Administrator.
 
-For the compiled version, download **Dofus-Tools** from the successful GitHub Actions build, extract `Dofus-Tools.zip`, and open `Dofus-Tools.exe` in the extracted folder.
+For the compiled version, download the versioned **Dofuloy** artifact from the successful GitHub Actions build, extract the versioned ZIP, and open `Dofus-Tools.exe` in the extracted folder.
 
 ## Chasse
 

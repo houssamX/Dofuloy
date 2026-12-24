@@ -24,12 +24,19 @@ jobs:
           python-version: '3.12'
       - name: Install build dependencies
         run: python -m pip install -r requirements.txt "Nuitka>=2.7,<3" ordered-set zstandard
+      - name: Read app version
+        id: app_version
+        run: |
+          $version = (Get-Content -LiteralPath VERSION -Raw).Trim()
+          if ($version -notmatch '^V([0-9]+\.[0-9]+\.[0-9]+)$') { throw 'Invalid app version' }
+          "version=$version" >> $env:GITHUB_OUTPUT
       - name: Compile the app
         run: |
           python -m nuitka --mode=standalone --msvc=latest --assume-yes-for-downloads `
             --enable-plugin=tk-inter --windows-console-mode=disable --windows-uac-admin `
             --output-dir=build --output-filename=Dofus-Tools.exe `
             --windows-icon-from-ico=assets/dofuloy.ico `
+            --include-data-files=VERSION=VERSION `
             --include-data-files=assets/dofuloy.png=assets/dofuloy.png `
             --include-data-dir=chasse/assets=chasse/assets `
             --include-data-dir=auto_end_round/assets=auto_end_round/assets `
@@ -38,7 +45,7 @@ jobs:
       - name: Verify and package compiled files
         run: |
           $app = 'build/main.dist'
-          foreach ($required in @('Dofus-Tools.exe', 'assets/dofuloy.png', 'chasse/assets/flag.png', 'claim_all_zaaps/routes.json')) {
+          foreach ($required in @('Dofus-Tools.exe', 'VERSION', 'assets/dofuloy.png', 'chasse/assets/flag.png', 'claim_all_zaaps/routes.json')) {
             if (-not (Test-Path -LiteralPath (Join-Path $app $required))) { throw "Missing build file $required" }
           }
           $sources = Get-ChildItem -LiteralPath $app -Recurse -File |
@@ -46,9 +53,9 @@ jobs:
           if ($sources) { throw 'The app bundle unexpectedly contains source or bytecode files.' }
           Set-Content -LiteralPath "$app/release-build.txt" -Value $env:GITHUB_RUN_NUMBER -Encoding ascii
           Move-Item -LiteralPath $app -Destination 'build/Dofus-Tools'
-          Compress-Archive -LiteralPath 'build/Dofus-Tools' -DestinationPath 'Dofus-Tools.zip'
+          Compress-Archive -LiteralPath 'build/Dofus-Tools' -DestinationPath 'Dofuloy-${{ steps.app_version.outputs.version }}.zip'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Dofus-Tools
-          path: Dofus-Tools.zip
+          name: Dofuloy-${{ steps.app_version.outputs.version }}
+          path: Dofuloy-${{ steps.app_version.outputs.version }}.zip
           if-no-files-found: error

@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 STATE_PATH = ROOT / "ui_state.json"
+APP_VERSION = (ROOT / "VERSION").read_text(encoding="ascii").strip()
 
 BLACK = "#101216"
 PANEL = "#171A20"
@@ -38,7 +39,7 @@ class Hub:
     def __init__(self):
         self.root = tk.Tk()
         self.root.withdraw()
-        self.root.title("Dofuloy")
+        self.root.title(f"Dofuloy {APP_VERSION}")
         self.root.minsize(1100, 680)
         self.root.configure(bg=BLACK)
         ttk.Style(self.root).theme_use("clam")
