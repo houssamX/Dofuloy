@@ -1,6 +1,7 @@
 """Independent screen reader and route runner for Claim All Zaaps."""
 
 import json
+import os
 import queue
 import random
 import tempfile
@@ -23,8 +24,10 @@ MAPS_API_HEADERS = {
     "Referer": "https://dofusdb.fr/",
 }
 ROUTE_FILE = Path(__file__).with_name("routes.json")
-PROGRESS_FILE = Path(__file__).with_name("progress.json")
-CHAT_CALIBRATION_FILE = Path(__file__).with_name("chat_calibration.json")
+_data_dir = os.environ.get("DOFULOY_DATA_DIR")
+_storage = Path(_data_dir) / "claim_all_zaaps" if _data_dir else ROUTE_FILE.parent
+PROGRESS_FILE = _storage / "progress.json"
+CHAT_CALIBRATION_FILE = _storage / "chat_calibration.json"
 BLACK = "#101216"
 PANEL = "#1B2027"
 SOFT = "#242B33"

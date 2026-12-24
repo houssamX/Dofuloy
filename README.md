@@ -13,18 +13,19 @@ Windows tools for treasure hunts, Zaap routes, and LAN controls.
 
 ## Windows releases
 
-Download the latest ZIP from [GitHub Releases](https://github.com/houssamX/dofus/releases),
-extract the whole folder, and open `Dofus-Tools.exe`. Keep the files alongside the
-EXE in that folder.
+Download `Dofuloy-V1.0.1.exe` or a newer executable directly from
+[GitHub Releases](https://github.com/houssamX/Dofuloy/releases) and open it.
+Npcap and Tesseract are still needed by the features listed above.
 
-When a newer release is available, the Windows app shows an **Update** button
-with its version. Click it to download, install, and restart. The app keeps
-your calibration, window settings, and route progress.
+The single-file app offers an **Update** button when a newer executable is
+published. It replaces the existing EXE and restarts. Window settings,
+calibration, and route progress are kept in `%LOCALAPPDATA%\Dofuloy`.
+If you use an older ZIP build, download a single-file release once. Running
+it from the old app folder imports those settings on its first launch.
 
-For a new release, bump the root `VERSION` file (for example, to `V1.0.1`) and
-push to `main`. GitHub Actions builds the Windows ZIP and publishes that
-version once. The update download uses the public repository and needs no
-GitHub sign-in.
+For each new release, increment `VERSION` and push to `main`. GitHub Actions
+compiles the standalone executable and publishes it in Releases. Downloads
+and in-app updates use the public repository without GitHub sign-in.
 
 ## Chasse
 

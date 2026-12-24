@@ -32,33 +32,23 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
       - name: Compile the app
         run: |
-          python -m nuitka --mode=standalone --msvc=latest --assume-yes-for-downloads `
+          python -m nuitka --mode=onefile --msvc=latest --assume-yes-for-downloads `
             --enable-plugin=tk-inter --windows-console-mode=disable --windows-uac-admin `
-            --output-dir=build --output-filename=Dofus-Tools.exe `
+            --output-dir=build --output-filename=Dofuloy.exe `
             --windows-icon-from-ico=assets/dofuloy.ico `
             --include-data-files=VERSION=VERSION `
             --include-data-files=assets/dofuloy.png=assets/dofuloy.png `
+            --include-data-files=assets/dofuloy.ico=assets/dofuloy.ico `
             --include-data-dir=chasse/assets=chasse/assets `
             --include-data-dir=auto_end_round/assets=auto_end_round/assets `
             --include-data-files=claim_all_zaaps/routes.json=claim_all_zaaps/routes.json `
             main.py
-      - name: Verify and package compiled files
+      - name: Verify the single-file executable
         run: |
-          $app = 'build/main.dist'
-          foreach ($required in @('Dofus-Tools.exe', 'VERSION', 'assets/dofuloy.png', 'chasse/assets/flag.png', 'claim_all_zaaps/routes.json')) {
-            if (-not (Test-Path -LiteralPath (Join-Path $app $required))) { throw "Missing build file $required" }
-          }
-          $sources = Get-ChildItem -LiteralPath $app -Recurse -File |
-            Where-Object { $_.Extension -in '.py','.pyw','.pyc','.pyo','.pyi','.pyx','.c','.h','.cpp' }
-          if ($sources) { throw 'The app bundle unexpectedly contains source or bytecode files.' }
-          Set-Content -LiteralPath "$app/release-build.txt" -Value $env:GITHUB_RUN_NUMBER -Encoding ascii
-          Move-Item -LiteralPath $app -Destination 'build/Dofus-Tools'
-          Compress-Archive -LiteralPath 'build/Dofus-Tools' -DestinationPath 'Dofuloy-${{ steps.app_version.outputs.version }}.zip'
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: Dofuloy-${{ steps.app_version.outputs.version }}
-          path: Dofuloy-${{ steps.app_version.outputs.version }}.zip
-          if-no-files-found: error
+          $exe = (Resolve-Path -LiteralPath 'build/Dofuloy.exe').Path
+          $process = Start-Process -FilePath $exe -ArgumentList '--verify-build' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Executable check failed: $($process.ExitCode)" }
+          Copy-Item -LiteralPath $exe -Destination "Dofuloy-${{ steps.app_version.outputs.version }}.exe"
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,7 +59,7 @@ jobs:
             Write-Host "Release $env:APP_VERSION already exists. Bump VERSION for the next update."
             exit 0
           }
-          gh release create $env:APP_VERSION "Dofuloy-$env:APP_VERSION.zip" `
+          gh release create $env:APP_VERSION "Dofuloy-$env:APP_VERSION.exe" `
             --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA `
             --title "Dofuloy $env:APP_VERSION" --generate-notes --latest
           exit $LASTEXITCODE

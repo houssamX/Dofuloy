@@ -1,4 +1,6 @@
 import ctypes
+import os
+import shutil
 import queue
 import threading
 import sys
@@ -22,6 +24,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 STATE_PATH = ROOT / "ui_state.json"
+INSTALL_EXE = Path(sys.argv[0]).resolve() if "__compiled__" in globals() else None
 APP_VERSION = (ROOT / "VERSION").read_text(encoding="ascii").strip()
 
 BLACK = "#101216"
@@ -67,7 +70,7 @@ class Hub:
             self.brand_logo = ImageTk.PhotoImage(logo, master=self.root)
             logo.thumbnail((34, 34), Image.Resampling.LANCZOS)
             self.sidebar_logo = ImageTk.PhotoImage(logo, master=self.root)
-        self.root.iconphoto(True, self.sidebar_logo, self.brand_logo)
+        self.root.iconbitmap(str(ROOT / "assets" / "dofuloy.ico"))
         self._build()
         self.root.geometry("1280x760")
         self.root.deiconify()
@@ -139,10 +142,10 @@ class Hub:
                 messagebox.showerror("Dofuloy update", error, parent=self.root)
                 return
             try:
-                updates.start_installer(stage)
+                updates.start_installer(stage, INSTALL_EXE, release, APP_VERSION)
             except updates.UpdateError as launch_error:
                 try:
-                    updates.clean_stage(ROOT, stage.name)
+                    updates.clean_stage(INSTALL_EXE.parent, stage.name)
                 except (OSError, updates.UpdateError):
                     pass
                 self._show_update_button(release)
@@ -150,7 +153,7 @@ class Hub:
                 return
             self.close()
 
-        self._run_update_task(lambda: updates.prepare_update(ROOT, release), downloaded)
+        self._run_update_task(lambda: updates.prepare_update(INSTALL_EXE.parent, release), downloaded)
 
     def _style_native_titlebar(self):
         """Blend the Windows title bar into the app while keeping system controls."""
@@ -633,22 +636,45 @@ class Hub:
         self.root.mainloop()
 
 
+def _configure_portable_storage(executable):
+    data = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Dofuloy"
+    for name in ("chasse", "claim_all_zaaps"):
+        (data / name).mkdir(parents=True, exist_ok=True)
+    for name in ("ui_state.json", "chasse/calibration.json",
+                 "claim_all_zaaps/chat_calibration.json", "claim_all_zaaps/progress.json"):
+        target = data / name
+        previous = executable.parent / name
+        if not target.exists() and previous.is_file():
+            shutil.copy2(previous, target)
+    os.environ["DOFULOY_DATA_DIR"] = str(data)
+    return data / "ui_state.json"
+
+
 def _clean_previous_update(name):
     try:
-        updates.clean_stage(ROOT, name)
+        updates.clean_stage(INSTALL_EXE.parent, name)
     except (OSError, updates.UpdateError):
         pass
 
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    if "__compiled__" in globals() and len(args) == 2 and args[0] == "--apply-update":
-        try:
-            updates.run_installer(ROOT, int(args[1]))
-        except (ValueError, OSError, updates.UpdateError) as error:
-            ctypes.windll.user32.MessageBoxW(None, str(error), "Dofuloy update", 0x10)
-        sys.exit()
+    if INSTALL_EXE is not None:
+        if args == ["--verify-build"]:
+            required = ("VERSION", "assets/dofuloy.png", "assets/dofuloy.ico",
+                        "chasse/assets/flag.png",
+                        "auto_end_round/assets/fin_de_tour_reference.png", "claim_all_zaaps/routes.json")
+            sys.exit(0 if all((ROOT / name).is_file() for name in required) else 1)
+        if len(args) == 6 and args[0] == "--apply-update":
+            try:
+                updates.run_installer(INSTALL_EXE, int(args[1]), args[2], int(args[3]),
+                                      args[4], args[5], APP_VERSION)
+            except (ValueError, OSError, updates.UpdateError) as error:
+                ctypes.windll.user32.MessageBoxW(None, str(error), "Dofuloy update", 0x10)
+                sys.exit(1)
+            sys.exit(0)
+        STATE_PATH = _configure_portable_storage(INSTALL_EXE)
     hub = Hub()
-    if "__compiled__" in globals() and len(args) == 2 and args[0] == "--clean-update":
+    if INSTALL_EXE is not None and len(args) == 2 and args[0] == "--clean-update":
         hub.root.after(2500, lambda: _clean_previous_update(args[1]))
     hub.run()

@@ -1,34 +1,25 @@
-"""Download and install a Dofuloy Windows release from GitHub."""
+"""Fetch and replace the portable Dofuloy executable using GitHub Releases."""
 
 import ctypes
 import hashlib
-import ntpath
 import os
 import re
 import shutil
-import stat
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass
-from pathlib import Path, PureWindowsPath
-from zipfile import BadZipFile, ZipFile
+from pathlib import Path
 
 import requests
 
-REPOSITORY = "houssamX/dofus"
+REPOSITORY = "houssamX/Dofuloy"
 GITHUB_API = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
-EXE = "Dofus-Tools.exe"
-BUNDLE = "Dofus-Tools"
+EXE = "Dofuloy.exe"
 STAGING = ".dofuloy-updates"
 MAX_DOWNLOAD = 300 * 1024**2
-MAX_EXPANDED = 1500 * 1024**2
 VERSION_PATTERN = re.compile(r"V([0-9]+)\.([0-9]+)\.([0-9]+)")
 STAGE_PATTERN = re.compile(r"update-[a-z0-9_]+")
-SAFE_PART = re.compile(r"[A-Za-z0-9_+ .-]+")
-USER_FILES = {
-    "ui_state.json", "chasse/calibration.json", "claim_all_zaaps/chat_calibration.json",
-    "claim_all_zaaps/progress.json",
-}
 
 
 class UpdateError(RuntimeError):
@@ -61,7 +52,7 @@ def latest_update(current_version):
         tag = release["tag_name"]
         if version_key(tag) <= version_key(current_version):
             return None
-        name = f"Dofuloy-{tag}.zip"
+        name = f"Dofuloy-{tag}.exe"
         expected = f"https://github.com/{REPOSITORY}/releases/download/{tag}/{name}"
         for asset in release["assets"]:
             if asset.get("name") != name or asset.get("browser_download_url") != expected:
@@ -75,51 +66,6 @@ def latest_update(current_version):
     raise UpdateError(f"{tag} has no verified Windows download.")
 
 
-def _reserved_windows_name(part):
-    if hasattr(ntpath, "isreserved"):
-        return ntpath.isreserved(part)
-    return PureWindowsPath(part).is_reserved()
-
-
-def _payload_path(parts):
-    if not parts or any(not SAFE_PART.fullmatch(part) or part.endswith((".", " "))
-                        or _reserved_windows_name(part) for part in parts):
-        raise UpdateError("Invalid path in the update package.")
-    path = Path(*parts)
-    if path.as_posix().lower() in USER_FILES or any(
-        part.lower() in {STAGING, "logs", ".venv", ".git"} for part in parts
-    ):
-        raise UpdateError("The update package contains local app data.")
-    return path
-
-
-def _unpack(archive, destination):
-    seen = set()
-    total = 0
-    with ZipFile(archive) as zip_file:
-        for item in zip_file.infolist():
-            root, *parts = item.filename.rstrip("/").split("/")
-            if root != BUNDLE or stat.S_ISLNK(item.external_attr >> 16):
-                raise UpdateError("Unexpected entry in the update package.")
-            if not parts and item.is_dir():
-                continue
-            relative = _payload_path(parts)
-            key = relative.as_posix().lower()
-            if key in seen:
-                raise UpdateError("The update contains duplicate paths.")
-            seen.add(key)
-            total += item.file_size
-            if total > MAX_EXPANDED or len(seen) > 12000:
-                raise UpdateError("The extracted update exceeds the size limit.")
-            target = destination / relative
-            if item.is_dir():
-                target.mkdir(parents=True, exist_ok=True)
-            else:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with zip_file.open(item) as source, target.open("xb") as output:
-                    shutil.copyfileobj(source, output)
-
-
 def _safe_stage(root, name):
     if not STAGE_PATTERN.fullmatch(name):
         raise UpdateError("Invalid update directory.")
@@ -131,7 +77,7 @@ def _safe_stage(root, name):
 
 
 def clean_stage(root, name):
-    stage = _safe_stage(root, name)
+    stage = _safe_stage(root.resolve(), name)
     if stage.is_dir():
         shutil.rmtree(stage)
 
@@ -145,40 +91,41 @@ def prepare_update(root, release):
             raise UpdateError("Unsafe update directory.")
         base.mkdir(exist_ok=True)
         stage = Path(tempfile.mkdtemp(prefix="update-", dir=base))
-        archive = stage / "package.zip"
+        candidate = stage / EXE
         digest = hashlib.sha256()
         size = 0
         with requests.get(release.url, stream=True, timeout=(5, 30)) as response:
             response.raise_for_status()
-            with archive.open("xb") as output:
+            with candidate.open("xb") as output:
                 for chunk in response.iter_content(chunk_size=256 * 1024):
                     size += len(chunk)
                     if size > release.size:
-                        raise UpdateError("The update download is larger than expected.")
+                        raise UpdateError("The update is larger than expected.")
                     output.write(chunk)
                     digest.update(chunk)
         if size != release.size or digest.hexdigest() != release.sha256:
             raise UpdateError("The update download failed verification.")
-        bundle = stage / BUNDLE
-        _unpack(archive, bundle)
-        if not (bundle / EXE).is_file() or not (bundle / "assets" / "dofuloy.png").is_file():
-            raise UpdateError("The update is missing required application files.")
-        if (bundle / "VERSION").read_text(encoding="ascii").strip() != release.tag:
-            raise UpdateError("The update version does not match its GitHub release.")
-        archive.unlink()
+        with candidate.open("rb") as executable:
+            if executable.read(2) != b"MZ":
+                raise UpdateError("The download is not a Windows executable.")
         return stage
-    except (UpdateError, OSError, ValueError, BadZipFile, requests.RequestException) as error:
+    except (UpdateError, OSError, ValueError, requests.RequestException) as error:
         if stage is not None:
             shutil.rmtree(stage, ignore_errors=True)
         if isinstance(error, UpdateError):
             raise
-        raise UpdateError("Could not download or extract the update. Try again later.") from error
+        raise UpdateError("Could not download the update. Try again later.") from error
 
 
-def start_installer(stage):
-    exe = stage / BUNDLE / EXE
+def start_installer(stage, installed_exe, release, current_version):
+    candidate = stage / EXE
     try:
-        subprocess.Popen([str(exe), "--apply-update", str(os.getpid())], cwd=exe.parent)
+        stamp = installed_exe.stat().st_mtime_ns
+        subprocess.Popen(
+            [str(candidate), "--apply-update", str(os.getpid()), installed_exe.name,
+             str(stamp), release.tag, current_version],
+            cwd=stage,
+        )
     except OSError as error:
         raise UpdateError("Could not launch the update installer.") from error
 
@@ -194,7 +141,7 @@ def _wait_for_exit(pid):
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     handle = kernel.OpenProcess(0x00100000, False, pid)
     if not handle:
-        if ctypes.get_last_error() == 87:  # The app has already exited.
+        if ctypes.get_last_error() == 87:
             return
         raise UpdateError("Could not wait for Dofuloy to close.")
     try:
@@ -204,57 +151,50 @@ def _wait_for_exit(pid):
         kernel.CloseHandle(handle)
 
 
-def install_files(root, stage):
-    bundle = stage / BUNDLE
-    work = stage / "install"
-    backup = stage / "backup"
-    work.mkdir()
-    backup.mkdir()
-    installed = []
+def install_executable(candidate, target, stamp, launch):
+    """Use an atomic swap, with a backup in case the new executable cannot start."""
+    backup = candidate.with_name("previous.exe")
+    incoming = candidate.with_name("incoming.exe")
     try:
-        files = sorted((path for path in bundle.rglob("*") if path.is_file()),
-                       key=lambda path: path.name in {EXE, "VERSION"})
-        for source in files:
-            relative = _payload_path(source.relative_to(bundle).parts)
-            target = root / relative
-            if target.resolve() != target or (target.exists() and not target.is_file()):
-                raise UpdateError("An update file conflicts with a local path.")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            incoming = work / relative
-            incoming.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, incoming)
-            previous = backup / relative if target.exists() else None
-            if previous:
-                previous.parent.mkdir(parents=True, exist_ok=True)
-                target.replace(previous)
-            installed.append((target, previous))
-            incoming.replace(target)
-    except (OSError, UpdateError) as error:
-        for target, previous in reversed(installed):
+        shutil.copy2(target, backup)
+        shutil.copy2(candidate, incoming)
+        for attempt in range(30):
+            if target.stat().st_mtime_ns != stamp:
+                raise UpdateError("The installed file changed. Check for updates again.")
             try:
-                if previous:
-                    previous.replace(target)
-                else:
-                    target.unlink(missing_ok=True)
-            except OSError:
-                raise UpdateError(f"Restore failed. Backups are in {backup}.") from error
-        raise UpdateError("The update could not be installed. The previous files were restored.") from error
-
-
-def run_installer(bundle, pid):
-    stage = bundle.parent
-    root = stage.parent.parent
-    if bundle.name != BUNDLE or _safe_stage(root, stage.name) != stage:
-        raise UpdateError("Invalid update staging path.")
-    if not (root / EXE).is_file():
-        raise UpdateError("The installed Dofuloy executable was not found.")
-    _wait_for_exit(pid)
-    next_version = (bundle / "VERSION").read_text(encoding="ascii").strip()
-    installed_version = (root / "VERSION").read_text(encoding="ascii").strip()
-    if version_key(next_version) <= version_key(installed_version):
-        raise UpdateError("This update is no longer newer than the installed version.")
-    install_files(root, stage)
-    try:
-        subprocess.Popen([str(root / EXE), "--clean-update", stage.name], cwd=root)
+                incoming.replace(target)
+                break
+            except PermissionError:
+                if attempt == 29:
+                    raise
+                # The old onefile bootstrap may briefly outlive its child process.
+                time.sleep(0.2)
     except OSError as error:
-        raise UpdateError("Update installed. Open Dofus-Tools.exe to restart the app.") from error
+        raise UpdateError("Could not replace Dofuloy. The previous version is still installed.") from error
+    try:
+        launch()
+    except OSError as error:
+        try:
+            backup.replace(target)
+        except OSError:
+            raise UpdateError(f"Restart failed. The previous executable is at {backup}.") from error
+        raise UpdateError("Restart failed. The previous executable was restored.") from error
+
+
+def run_installer(candidate, pid, target_name, stamp, expected_version, installed_version, app_version):
+    stage = candidate.parent
+    root = stage.parent.parent
+    if candidate != _safe_stage(root, stage.name) / EXE:
+        raise UpdateError("Invalid update staging path.")
+    if Path(target_name).name != target_name or not target_name.lower().endswith(".exe"):
+        raise UpdateError("Invalid installed executable name.")
+    target = root / target_name
+    if target.resolve() != target or not target.is_file():
+        raise UpdateError("The installed Dofuloy executable was not found.")
+    if app_version != expected_version or version_key(app_version) <= version_key(installed_version):
+        raise UpdateError("The downloaded executable does not match the requested update.")
+
+    _wait_for_exit(pid)
+    install_executable(candidate, target, stamp, lambda: subprocess.Popen(
+        [str(target), "--clean-update", stage.name], cwd=root,
+    ))

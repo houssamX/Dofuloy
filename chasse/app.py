@@ -1,6 +1,7 @@
 """Treasure hunt: passive TCP observation + foreground keyboard/mouse actions."""
 
 import json, queue, threading, time, traceback, logging, random
+import os
 from pathlib import Path
 import tkinter as tk
 if __package__:
@@ -55,7 +56,8 @@ API_HEADERS = {
     "Origin": "https://dofusdb.fr",
     "Referer": "https://dofusdb.fr/",
 }
-ROOT = Path(__file__).resolve().parent
+_data_dir = os.environ.get("DOFULOY_DATA_DIR")
+ROOT = Path(_data_dir) / "chasse" if _data_dir else Path(__file__).resolve().parent
 LOGS = ROOT / "logs"
 pg.FAILSAFE = True
 pg.PAUSE = 0.10
