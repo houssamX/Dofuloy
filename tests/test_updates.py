@@ -66,10 +66,13 @@ class UpdateTests(unittest.TestCase):
         state = self.root / "ui_state.json"
         state.write_text("saved state")
         self.assertEqual(self.target.read_bytes(), b"MZ old executable")
-        with patch.object(updates, "_wait_for_exit") as wait, patch.object(updates.subprocess, "Popen") as start:
+        with (patch.object(updates, "_wait_for_exit") as wait,
+              patch.object(updates, "_wait_for_installed_processes") as wait_for_exe,
+              patch.object(updates.subprocess, "Popen") as start):
             updates.run_installer(candidate, 123, self.target.name, self.stamp,
                                   "V1.0.2", "V1.0.1", "V1.0.2")
         wait.assert_called_once_with(123)
+        wait_for_exe.assert_called_once_with(self.target)
         start.assert_called_once_with([str(self.target), "--clean-update", stage.name], cwd=self.root)
         self.assertEqual(self.target.read_bytes(), self.data)
         self.assertEqual(state.read_text(), "saved state")
@@ -95,9 +98,36 @@ class UpdateTests(unittest.TestCase):
                                        MagicMock(side_effect=OSError))
         self.assertEqual(self.target.read_bytes(), b"MZ old executable")
 
+    def test_waits_for_only_the_executable_being_updated(self):
+        same = MagicMock(info={"exe": str(self.target)})
+        other = MagicMock(info={"exe": str(self.root / "other" / self.target.name)})
+        with patch.object(updates.psutil, "process_iter", return_value=[other, same]):
+            updates._wait_for_installed_processes(self.target)
+        same.wait.assert_called_once()
+        other.wait.assert_not_called()
+
+    def test_retries_after_windows_temporarily_locks_target(self):
+        stage = self.prepare()
+        original = Path.replace
+        attempts = 0
+
+        def replace(path, target):
+            nonlocal attempts
+            attempts += 1
+            if attempts < 8:
+                raise PermissionError("Sharing violation")
+            return original(path, target)
+
+        with patch.object(Path, "replace", replace), patch.object(updates.time, "sleep"):
+            launch = MagicMock()
+            updates.install_executable(stage / updates.EXE, self.target, self.stamp, launch)
+        self.assertEqual(attempts, 8)
+        self.assertEqual(self.target.read_bytes(), self.data)
+        launch.assert_called_once()
+
     def test_fails_safely_if_older_bootstrap_still_blocks_executable(self):
         stage = self.prepare()
         with patch.object(Path, "replace", side_effect=PermissionError), patch.object(updates.time, "sleep"):
-            with self.assertRaisesRegex(updates.UpdateError, "previous version is still installed"):
+            with self.assertRaisesRegex(updates.UpdateError, "still blocking replacement"):
                 updates.install_executable(stage / updates.EXE, self.target, self.stamp, MagicMock())
         self.assertEqual(self.target.read_bytes(), b"MZ old executable")

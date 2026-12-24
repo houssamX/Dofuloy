@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urljoin
 
+import psutil
 import requests
 
 REPOSITORY = "houssamX/Dofuloy"
@@ -194,6 +195,22 @@ def _wait_for_exit(pid):
         kernel.CloseHandle(handle)
 
 
+def _wait_for_installed_processes(target, seconds=30):
+    """Wait for any remaining onefile bootstraps using this exact executable."""
+    expected = os.path.normcase(str(target))
+    deadline = time.monotonic() + seconds
+    for process in psutil.process_iter(["exe"]):
+        try:
+            executable = process.info["exe"]
+            if not executable or os.path.normcase(executable) != expected:
+                continue
+            process.wait(timeout=max(0, deadline - time.monotonic()))
+        except psutil.NoSuchProcess:
+            continue
+        except (psutil.TimeoutExpired, psutil.AccessDenied) as error:
+            raise UpdateError("Close other copies of Dofuloy and try the update again.") from error
+
+
 def install_executable(candidate, target, stamp, launch):
     """Use an atomic swap, with a backup in case the new executable cannot start."""
     backup = candidate.with_name("previous.exe")
@@ -201,19 +218,22 @@ def install_executable(candidate, target, stamp, launch):
     try:
         shutil.copy2(target, backup)
         shutil.copy2(candidate, incoming)
-        for attempt in range(30):
-            if target.stat().st_mtime_ns != stamp:
-                raise UpdateError("The installed file changed. Check for updates again.")
-            try:
-                incoming.replace(target)
-                break
-            except PermissionError:
-                if attempt == 29:
-                    raise
-                # The old onefile bootstrap may briefly outlive its child process.
-                time.sleep(0.2)
     except OSError as error:
-        raise UpdateError("Could not replace Dofuloy. The previous version is still installed.") from error
+        raise UpdateError(f"Could not prepare the replacement. The previous version is still installed. {error}") from error
+    for attempt in range(30):
+        if target.stat().st_mtime_ns != stamp:
+            raise UpdateError("The installed file changed. Check for updates again.")
+        try:
+            incoming.replace(target)
+            break
+        except PermissionError as error:
+            if attempt == 29:
+                raise UpdateError(
+                    f"Windows is still blocking replacement of Dofuloy. Close other copies and try again. {error}"
+                ) from error
+            time.sleep(1)
+        except OSError as error:
+            raise UpdateError(f"Could not replace Dofuloy. The previous version is still installed. {error}") from error
     try:
         launch()
     except OSError as error:
@@ -238,6 +258,7 @@ def run_installer(candidate, pid, target_name, stamp, expected_version, installe
         raise UpdateError("The downloaded executable does not match the requested update.")
 
     _wait_for_exit(pid)
+    _wait_for_installed_processes(target)
     install_executable(candidate, target, stamp, lambda: subprocess.Popen(
         [str(target), "--clean-update", stage.name], cwd=root,
     ))
