@@ -9,7 +9,7 @@ from scapy.all import AsyncSniffer, TCP, IP, IPv6, Raw
 
 
 # MapCurrentEvent and MapComplementaryInformationEvent for both client builds.
-# See THIRD_PARTY_NOTICES.md for the 3.8.4.9 protocol reference.
+# 3.8.4.9 field numbers and aliases: https://github.com/AerafalDev/Dofus-Protocol/tree/c8c2d2d71a3468e373b041049f3be8f655368c00/3.8.4.9
 MAP_EVENTS = {
     "jow": ("entered", 1),
     "jnj": ("map", 10),

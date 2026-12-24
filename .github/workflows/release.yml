@@ -32,7 +32,7 @@ jobs:
             --include-data-dir=chasse/assets=chasse/assets `
             --include-data-dir=auto_end_round/assets=auto_end_round/assets `
             --include-data-files=claim_all_zaaps/routes.json=claim_all_zaaps/routes.json `
-            --include-data-files=THIRD_PARTY_NOTICES.md=THIRD_PARTY_NOTICES.md main.py
+            main.py
       - name: Verify and package compiled files
         run: |
           $app = 'build/main.dist'

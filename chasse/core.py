@@ -239,7 +239,7 @@ class Protocol:
     role_play: int
 
 
-# Keep each build's aliases and wire layout together. See THIRD_PARTY_NOTICES.md.
+# 3.8.4.9 field numbers and aliases: https://github.com/AerafalDev/Dofus-Protocol/tree/c8c2d2d71a3468e373b041049f3be8f655368c00/3.8.4.9
 LEGACY = Protocol(
     "hfn", "jow", "jnj", steps=2, stage=7, start=9, clues=3, flags=1,
     flag_map=2, fight=3, poi_step=2, poi_direction=3, npc=2,
