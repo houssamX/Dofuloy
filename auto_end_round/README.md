@@ -1,5 +1,0 @@
-# Auto End Round
-
-Open **Auto End Round** from Dofus Tools, then choose **HOST** or **GUEST** inside its page. Use Host on the controlling PC. Use Guest on every PC to monitor, enter the Host IP and token, choose the screen with the game, then drag a box around the entire end-turn button, including its text and excluding nearby icons. The selection is stored locally on the device that will click. Use the **Paste** buttons next to IP and token if keyboard paste is unavailable.
-
-The Guest triggers only when the selected area is green (at least 45% of its pixels), has a button-like aspect ratio, and OCR recognizes **FIN DE TOUR** or **END OF TURN**. The check must pass for three samples. It then moves the pointer along a randomized smooth curve to a random point inside the button, inset from its edges, and clicks. It waits for four non-green samples before rearming. Tesseract OCR must be installed. Remote start/stop uses authenticated HMAC-signed heartbeats over the local network. If the controller becomes unreachable, the Guest stops and reports a stop when it reconnects.
