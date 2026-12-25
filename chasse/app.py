@@ -106,7 +106,6 @@ class App:
         self.manual_flow = None
         self.active_flow = None
         self.sniffer = None
-        self.capture_generation = 0
         self.hwnd = None
         self.rect = None
         self.points = {}
@@ -354,23 +353,12 @@ class App:
                     for key in list(self.streams):
                         if key[0] == flow:
                             self.streams.pop(key, None)
-                    if self.active() and flow == self.active_flow:
+                    if self.active():
                         self.fatal = "Selected process connection closed"
                         self.stop.set()
             self.ports = ports
             self.port_time = time.monotonic()
         return {c.laddr.ip for c in game_connections}
-
-    def _reset_capture_state(self):
-        with self.lock:
-            self.capture_generation += 1
-            self.streams.clear()
-            self.states.clear()
-            self.ports.clear()
-            self.seen_aliases.clear()
-            self.fatal = None
-            self.port_time = 0
-        self.flow.set("")
 
     def toggle_capture(self):
         if self.active():
@@ -383,7 +371,13 @@ class App:
                 self.log(f"Could not stop capture: {e}")
                 return
             self.sniffer = None
-            self._reset_capture_state()
+            with self.lock:
+                self.streams.clear()
+                self.states.clear()
+                self.ports.clear()
+                self.fatal = None
+                self.port_time = 0
+            self.flow.set("")
             self.capture_button.configure(text="▰   Start capture")
             self.log("Capture OFF.")
             return
@@ -394,8 +388,12 @@ class App:
             if self.sniffer and self.sniffer.running:
                 self.capture_button.configure(text="■   Stop capture")
                 return
-            self.sniffer = None
-            self._reset_capture_state()
+            if self.sniffer:
+                self.sniffer = None
+                with self.lock:
+                    self.streams.clear()
+                    self.states.clear()
+                    self.fatal = None
             if not self.hwnd:
                 windows = []
 
@@ -435,10 +433,8 @@ class App:
                             )
             addresses = self.refresh_ports(force=True)
             interfaces, notice = capture_interfaces(addresses, conf.ifaces.values())
-            generation = self.capture_generation
             self.sniffer = AsyncSniffer(
-                iface=interfaces, filter="tcp port 5555",
-                prn=lambda packet: self._capture_packet(generation, packet), store=False,
+                iface=interfaces, filter="tcp port 5555", prn=self.packet, store=False
             )
             self.sniffer.start()
             self.log(notice)
@@ -450,11 +446,6 @@ class App:
             self.sniffer = None
             self.capture_button.configure(text="▰   Start capture")
             self.log(str(e))
-
-    def _capture_packet(self, generation, packet):
-        with self.lock:
-            if generation == self.capture_generation:
-                self.packet(packet)
 
     def packet(self, p):
         try:
@@ -475,7 +466,7 @@ class App:
                     self.streams.pop((flow, True), None)
                     self.streams.pop((flow, False), None)
                     self.states.pop(flow, None)
-                if self.active() and flow == self.active_flow:
+                if self.active():
                     self.fatal = "TCP connection changed during AUTO"
                     self.stop.set()
                 if tcp.flags & (1 | 4):
@@ -639,22 +630,12 @@ class App:
         y1 = max(0, vy - 480)
         w = min(230, right - left - x1)
         height = min(800, bottom - top - y1)
-        for attempt in range(3):
-            self.check()
-            raw = capture_region((left + x1, top + y1, w, height))
-            raw.save(LOGS / f"{time.time_ns()}_flags_search.png")
-            require_visible(raw)
-            try:
-                point, rows = detect_flags(raw, len(h.flags))
-            except ValueError:
-                if attempt == 2:
-                    raise
-                self.log("Flag row not clear yet; checking the hunt panel again.")
-                if self.stop.wait(0.45):
-                    raise InterruptedError("Stopped")
-                continue
-            self.log(f"FLAGS AUTO confirmed={len(h.flags)} rows={rows}")
-            return (x1 + point[0], y1 + point[1])
+        raw = capture_region((left + x1, top + y1, w, height))
+        raw.save(LOGS / f"{time.time_ns()}_flags_search.png")
+        require_visible(raw)
+        point, rows = detect_flags(raw, len(h.flags))
+        self.log(f"FLAGS AUTO confirmed={len(h.flags)} rows={rows}")
+        return (x1 + point[0], y1 + point[1])
 
     def travel(self, x, y):
         self.click(chat_target(self.points), "chat")
@@ -666,46 +647,6 @@ class App:
         pg.press("enter")
         self.log(f"TRAVEL {x} {y}")
         return sent
-
-    def wait_for_clue_arrival(self, flow, expected, mid, x, y, sent):
-        """Require a fresh arrival on the exact clue map."""
-        seen = set()
-        positions = {}
-
-        def arrived():
-            state = self.snapshot(flow)
-            hunt = state.get("hunt")
-            if hunt is None or hunt.signature() != expected:
-                raise Invalid("Hunt changed while travelling")
-            actual = state.get("map")
-            if (
-                not actual or state.get("entered") != actual
-                or min(state.get("entered_at", 0), state.get("map_at", 0)) <= sent
-            ):
-                return False
-            if actual == mid:
-                return True
-            if actual not in seen:
-                seen.add(actual)
-                self.log(f"Travel is on map {actual}; waiting for clue map {mid} at [{x},{y}].")
-            # Allow ordinary transit maps to pass without an API lookup.
-            if time.monotonic() - max(state["entered_at"], state["map_at"]) >= 4 and actual not in positions:
-                try:
-                    positions[actual] = self.map_position(actual)
-                except (Invalid, requests.RequestException):
-                    positions[actual] = None
-                if positions[actual] == (x, y):
-                    latest = self.snapshot(flow)
-                    if latest.get("map") == latest.get("entered") == actual:
-                        self.log(
-                            f"Same coordinates, different map at [{x},{y}]: current {actual}, "
-                            f"required {mid}. Reach the clue map to continue; no flag clicked."
-                        )
-            return False
-
-        self.log(f"Waiting for map confirmation: {mid} at [{x},{y}].")
-        self.wait(arrived, 240, f"travel arrival for map {mid} at [{x},{y}]")
-        self.log(f"ARRIVAL CONFIRMED map={mid}")
 
     def api(self, x, y, direction, poi):
         rows = []
@@ -1009,8 +950,22 @@ class App:
                     # API lookup may take time; recheck hunt immediately before action.
                     if self.snapshot(flow)["hunt"].signature() != expected:
                         raise Invalid("Hunt changed during API request")
-                    sent = self.travel(xx, yy)
-                    self.wait_for_clue_arrival(flow, expected, mid, xx, yy, sent)
+                    sent = time.monotonic()
+                    self.travel(xx, yy)
+
+                    def arrived():
+                        st = self.snapshot(flow)
+                        if st["hunt"].signature() != expected:
+                            raise Invalid("Hunt changed while travelling")
+                        return (
+                            st.get("entered") == mid
+                            and st.get("map") == mid
+                            and st.get("entered_at", 0) > sent
+                            and st.get("map_at", 0) > sent
+                        )
+
+                    self.wait(arrived, 240, "travel arrival")
+                    self.log(f"ARRIVAL CONFIRMED map={mid}")
                 self.action_delay("after arrival before flag", 1.0, 1.0)
                 self.check()
                 latest = self.snapshot(flow)
@@ -1149,7 +1104,6 @@ class App:
             except Exception:
                 pass
             self.sniffer = None
-        self._reset_capture_state()
 
     def close(self):
         self.shutdown()

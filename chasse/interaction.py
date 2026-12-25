@@ -115,60 +115,6 @@ def _on_dark_panel(image, x1, y1, x2, y2):
     return bool(ring) and sum(max(c[:3]) < 95 for c in ring) >= 0.85 * len(ring)
 
 
-def _components(mask):
-    while mask:
-        seed = mask.pop()
-        todo = [seed]
-        comp = [seed]
-        while todo:
-            x, y = todo.pop()
-            for n in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
-                if n in mask:
-                    mask.remove(n)
-                    todo.append(n)
-                    comp.append(n)
-        yield comp
-
-
-def _dim_white_pin(image, placed, reference):
-    """Find one low-contrast white pin in the next row of a known flag column."""
-    x, y = placed[-1][:2]
-    step_min, step_max = 16, 45
-    if len(placed) > 1:
-        step = y - placed[-2][1]
-        step_min, step_max = max(step_min, step - 6), min(step_max, step + 6)
-    left, right = max(0, x - 12), min(image.width, x + 13)
-    top, bottom = max(0, y + step_min - 12), min(image.height, y + step_max + 13)
-    region = image.crop((left, top, right, bottom))
-    mask = set()
-    for dy in range(region.height):
-        for dx in range(region.width):
-            color = region.getpixel((dx, dy))
-            if min(color) >= 145 and max(color) - min(color) <= 32:
-                mask.add((dx, dy))
-
-    candidates = []
-    for comp in _components(mask):
-        if len(comp) < 20:
-            continue
-        x1, x2 = min(a for a, _ in comp), max(a for a, _ in comp) + 1
-        y1, y2 = min(b for _, b in comp), max(b for _, b in comp) + 1
-        w, h = x2 - x1, y2 - y1
-        cx, cy = left + round((x1 + x2 - 1) / 2), top + round((y1 + y2 - 1) / 2)
-        if abs(cx - x) > 4 or not step_min <= cy - y <= step_max:
-            continue
-        if not (6 <= w <= 20 and 8 <= h <= 26 and 0.45 < w / h < 0.95):
-            continue
-        if not _on_dark_panel(image, left + x1, top + y1, left + x2, top + y2):
-            continue
-        actual = {(a - x1, b - y1) for a, b in comp}
-        template = _silhouette(reference, w, h)
-        score = len(actual & template) / len(actual | template)
-        if score >= 0.86:
-            candidates.append((cx, cy, False, score))
-    return candidates
-
-
 def detect_flags(image, confirmed):
     """Find the white pin to click: `confirmed` placed pins, then exactly one white.
 
@@ -181,7 +127,17 @@ def detect_flags(image, confirmed):
     image = image.convert("RGB")
     mask = pin_mask(image, validated=True)
     found = []
-    for comp in _components(mask):
+    while mask:
+        seed = mask.pop()
+        todo = [seed]
+        comp = [seed]
+        while todo:
+            x, y = todo.pop()
+            for n in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                if n in mask:
+                    mask.remove(n)
+                    todo.append(n)
+                    comp.append(n)
         if len(comp) < 20:
             continue
         x1 = min(x for x, y in comp)
@@ -235,19 +191,6 @@ def detect_flags(image, confirmed):
         if not all(p[2] for p in g[:-1]) or g[-1][2]:
             continue
         valid.append(g)
-    if not valid and confirmed:
-        dim_matches = []
-        for g in groups:
-            if len(g) != confirmed or not all(p[2] for p in g):
-                continue
-            if not all(16 <= b[1] - a[1] <= 45 for a, b in zip(g, g[1:])):
-                continue
-            candidates = _dim_white_pin(image, g, template)
-            found.extend(candidates)
-            dim_matches.extend(g + [candidate] for candidate in candidates)
-        if len(dim_matches) == 1:
-            valid = dim_matches
-
     # Ignore a weaker UI lookalike only with a clear confidence margin.
     if len(valid) > 1:
         ranked = sorted(valid, key=lambda g: min(p[3] for p in g), reverse=True)
