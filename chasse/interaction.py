@@ -92,7 +92,7 @@ def pin_mask(image, validated=False):
     }
 
 
-def _silhouette(reference, w, h):
+def _silhouette(reference, w, h, resample=Image.Resampling.NEAREST):
     """Template foreground, trimmed to its own bounds and resized to w x h."""
     ref = pin_mask(reference)
     box = (
@@ -101,7 +101,7 @@ def _silhouette(reference, w, h):
         max(x for x, y in ref) + 1,
         max(y for x, y in ref) + 1,
     )
-    return pin_mask(reference.crop(box).resize((w, h), Image.Resampling.NEAREST))
+    return pin_mask(reference.crop(box).resize((w, h), resample))
 
 
 def _on_dark_panel(image, x1, y1, x2, y2):
@@ -127,6 +127,7 @@ def detect_flags(image, confirmed):
     image = image.convert("RGB")
     mask = pin_mask(image, validated=True)
     found = []
+    rescaled_white = []
     while mask:
         seed = mask.pop()
         todo = [seed]
@@ -154,8 +155,8 @@ def detect_flags(image, confirmed):
         yellow = not blue and sum(c[2] < 135 for c in pixels) > len(comp) * 0.5
         actual = {(x - x1, y - y1) for x, y in comp}
 
-        def match(reference):
-            target = _silhouette(reference, w, h)
+        def match(reference, resample=Image.Resampling.NEAREST):
+            target = _silhouette(reference, w, h, resample)
             return len(actual & target) / len(actual | target)
 
         if blue or small:
@@ -167,14 +168,20 @@ def detect_flags(image, confirmed):
         # Yellow pins can lose a rim pixel at the current game UI scale.
         # Keep count, spacing, alignment and color-order checks below.
         threshold = 0.74 if small or not (yellow or blue) else 0.72
+        cx = round((x1 + x2 - 1) / 2)
+        cy = round((y1 + y2 - 1) / 2)
         if score < threshold:
+            # A scaled white pin can draw a different edge at the same size.
+            # Keep the original threshold and only use this mask in a known column.
+            if confirmed and not (yellow or blue) and _on_dark_panel(image, x1, y1, x2, y2):
+                scaled_score = match(template, Image.Resampling.LANCZOS)
+                if scaled_score >= threshold:
+                    rescaled_white.append((cx, cy, False, scaled_score))
             continue
         # So few pixels say little about shape: also require the panel background.
         if small and not _on_dark_panel(image, x1, y1, x2, y2):
             continue
-        found.append(
-            (round((x1 + x2 - 1) / 2), round((y1 + y2 - 1) / 2), yellow or blue, score)
-        )
+        found.append((cx, cy, yellow or blue, score))
     groups = []
     for item in sorted(found, key=lambda f: f[1]):
         group = next((g for g in groups if abs(g[0][0] - item[0]) <= 4), None)
@@ -191,6 +198,20 @@ def detect_flags(image, confirmed):
         if not all(p[2] for p in g[:-1]) or g[-1][2]:
             continue
         valid.append(g)
+    if not valid and rescaled_white:
+        scaled_groups = []
+        for group in groups:
+            if len(group) != confirmed or not all(pin[2] for pin in group):
+                continue
+            if not all(16 <= b[1] - a[1] <= 45 for a, b in zip(group, group[1:])):
+                continue
+            x, y = group[-1][:2]
+            for candidate in rescaled_white:
+                if abs(candidate[0] - x) <= 4 and 16 <= candidate[1] - y <= 45:
+                    scaled_groups.append(group + [candidate])
+        if len(scaled_groups) == 1:
+            valid = scaled_groups
+
     # Ignore a weaker UI lookalike only with a clear confidence margin.
     if len(valid) > 1:
         ranked = sorted(valid, key=lambda g: min(p[3] for p in g), reverse=True)
