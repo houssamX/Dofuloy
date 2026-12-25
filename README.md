@@ -4,6 +4,16 @@ Windows tools for treasure hunts, Zaap routes, dungeon runs, and end-of-turn con
 
 ![Dofuloy dashboard with six tool shortcuts](assets/dofuloy-dashboard.png)
 
+## Features
+
+| Tool | What it does |
+| --- | --- |
+| **Chasse** | Finds treasure hunt clues and searches automatically for Phorreurs. Confirms map arrival and detects white, yellow, and blue flags across different interface scales. |
+| **Claim All Zaaps** | Follows a 29-stop Zaap route and saves progress so you can resume from the first unchecked stop. |
+| **Auto End Round** | Detects the green end-turn button and presses `F1` once per turn. An optional fallback clicks the button if it stays green. Works locally or over LAN. |
+| **Skip Enutrosor** | Closes fight results, selects `Sortir`, finds the door and entry NPC, hands over the key, and confirms re-entry when prompted. Runs on one PC or on paired guests over LAN. |
+| **In-app updates** | Offers an optional update when a newer Windows executable is published on GitHub. |
+
 ## Run from source
 
 - [Python 3.11 or newer](https://www.python.org/downloads/) to run from source.
@@ -47,10 +57,3 @@ Select the game window, start map capture, and choose the character connection. 
 - **Skip Enutrosor** — For one PC, open **HOST**, click **Start on this PC (5 s)**, and switch to Dofus within five seconds. For LAN use, connect each **GUEST** with the Host IP and pairing token, choose **Arm game window**, and switch to Dofus within five seconds. Start the cycle for ready guests from **HOST**. The cycle closes the fight results, exits through the NPC, and re-enters the dungeon by handing over the key and confirming if prompted. Keep Dofus open and restore it if capture pauses. Press **F12** to stop the cycle on that PC.
 
 Allow the app through Windows Firewall on private networks when prompted. For Chasse or Claim All Zaaps, **Ctrl+Alt+S** stops the route.
-
-## V1.0.9 changes since V1.0.6
-
-- **Skip Enutrosor** — Added automatic dungeon exit and re-entry in local and LAN modes. Restored full-template matching for the exit NPC and `Sortir`, improved recognition of the door and key dialogs, and let the cycle recheck the target after mouse movement. Host and Guest now use the dark theme.
-- **Auto End Round** — Detects the green button at different UI scales and sends `F1` once per turn. An optional fallback clicks the verified button once if it stays green.
-- **Chasse** — Improved white, yellow, and blue treasure hunt flag detection and updated arrival checks before placing a flag.
-- **Claim All Zaaps** — Updated the route to 29 stops, including `[3, -5]` and `[-15, 25]`.
