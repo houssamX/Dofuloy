@@ -1,8 +1,8 @@
 # Dofuloy
 
-Windows tools for treasure hunts, Zaap routes, and LAN controls.
+Windows tools for treasure hunts, Zaap routes, dungeon runs, and end-of-turn controls.
 
-![Dofuloy V1.0.1 dashboard with six tool shortcuts](assets/dofuloy-dashboard.png)
+![Dofuloy dashboard with six tool shortcuts](assets/dofuloy-dashboard.png)
 
 ## Run from source
 
@@ -15,8 +15,7 @@ Windows tools for treasure hunts, Zaap routes, and LAN controls.
 
 ## Windows releases
 
-Download `Dofuloy-V1.0.8.exe` or a newer executable directly from
-[GitHub Releases](https://github.com/houssamX/Dofuloy/releases) and open it.
+Download the latest `Dofuloy-V*.exe` from [GitHub Releases](https://github.com/houssamX/Dofuloy/releases/latest) and open it.
 Npcap and Tesseract are still needed by the features listed above.
 
 The single-file app offers an **Update** button when a newer executable is
@@ -45,6 +44,13 @@ Select the game window, start map capture, and choose the character connection. 
 ## LAN tools
 
 - **Auto End Round** — Choose the game screen and press **Start** in **LOCAL**, or connect each **GUEST** to **HOST** and start it from there. Keep Dofus in focus and bind **F1** to end the turn. The watcher presses it once when the visible **END OF TURN** or **FIN DE TOUR** button turns green. If the button stays green for 1.5 seconds, the watcher verifies it again, clicks once and restores the cursor. Uncheck **Click once if still green after F1** for keyboard-only mode. If several Dofus windows share a screen, use **Select button area** to choose one.
-- **Skip Enutrosor** — Open **HOST** on the controlling PC. On each **GUEST**, enter the Host IP and token, connect, choose **Arm game window**, then switch to Dofus within five seconds. You can switch windows after arming. Leave Dofus open and restore it if background capture stops. When the Guest is ready, start the cycle from Host. The Guest handles the result, exit, and re-entry using its bundled templates. Press **F12** on the Guest to stop.
+- **Skip Enutrosor** — For one PC, open **HOST**, click **Start on this PC (5 s)**, and switch to Dofus within five seconds. For LAN use, connect each **GUEST** with the Host IP and pairing token, choose **Arm game window**, and switch to Dofus within five seconds. Start the cycle for ready guests from **HOST**. The cycle closes the fight results, exits through the NPC, and re-enters the dungeon by handing over the key and confirming if prompted. Keep Dofus open and restore it if capture pauses. Press **F12** to stop the cycle on that PC.
 
 Allow the app through Windows Firewall on private networks when prompted. For Chasse or Claim All Zaaps, **Ctrl+Alt+S** stops the route.
+
+## V1.0.9 changes since V1.0.6
+
+- **Skip Enutrosor** — Added automatic dungeon exit and re-entry in local and LAN modes. Restored full-template matching for the exit NPC and `Sortir`, improved recognition of the door and key dialogs, and let the cycle recheck the target after mouse movement. Host and Guest now use the dark theme.
+- **Auto End Round** — Detects the green button at different UI scales and sends `F1` once per turn. An optional fallback clicks the verified button once if it stays green.
+- **Chasse** — Improved white, yellow, and blue treasure hunt flag detection and updated arrival checks before placing a flag.
+- **Claim All Zaaps** — Updated the route to 29 stops, including `[3, -5]` and `[-15, 25]`.
