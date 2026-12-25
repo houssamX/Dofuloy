@@ -419,9 +419,54 @@ def _patterns(templates, name, kind):
     return (base,) if alt is None else (base, alt)
 
 
+def _locate_original(frame, pattern):
+    """The standalone script matches full templates at native resolution."""
+    hits = []
+    h, w = pattern.shape
+    for scale in (0.65, 0.75, 0.85, 0.95, 1.00, 1.05, 1.15, 1.25, 1.35, 1.45, 1.55):
+        check()
+        sw, sh = round(w * scale), round(h * scale)
+        if sw < 8 or sh < 8 or sw > frame.shape[1] or sh > frame.shape[0]:
+            continue
+        part = cv2.resize(pattern, (sw, sh), interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
+        heat = cv2.matchTemplate(frame, part, cv2.TM_CCOEFF_NORMED)
+        for _ in range(2):
+            _, score, _, (x, y) = cv2.minMaxLoc(heat)
+            if not math.isfinite(score) or score < THRESHOLD:
+                break
+            hits.append((score, x, y, sw, sh))
+            cv2.rectangle(heat, (max(0, x-sw//2), max(0, y-sh//2)), (min(heat.shape[1]-1, x+sw//2), min(heat.shape[0]-1, y+sh//2)), -1, -1)
+    if not hits:
+        return None
+    hits.sort(reverse=True)
+    _, bx, by, bw, bh = hits[0]
+    for _, x, y, sw, sh in hits[1:]:
+        if abs(x+sw/2-bx-bw/2) > max(sw, bw)/2 or abs(y+sh/2-by-bh/2) > max(sh, bh)/2:
+            return None
+    return bx, by, bw, bh
+
+
+def _recognize_original(name, frame, origin, templates):
+    context = _locate_original(frame, templates[name, "context"])
+    if context is None:
+        return None
+    target = _locate_original(frame, templates[name, "target"])
+    if target is None:
+        return None
+    return name, absolute(context, origin), absolute(target, origin)
+
+
 def recognize(name, frame, origin, templates):
     if name in DIALOGS:
-        return _dialog(name, frame, origin, templates)
+        match = _dialog(name, frame, origin, templates)
+        if match is None and name == "sortir":
+            match = _recognize_original(name, frame, origin, templates)
+        return match
+    if name == "exit_npc":
+        # Prefer the full sprite. A cropped patch can also match scenery.
+        original = _recognize_original(name, frame, origin, templates)
+        if original is not None:
+            return original
     preview = _preview(frame)
     context = locate(frame, *_patterns(templates, name, "context"), preview=preview)
     if context is None:
@@ -544,12 +589,12 @@ def _click_match(match, templates, log):
         move_cursor(tx, ty)
 
     frame, origin = screenshot()
-    if name in DIALOGS:
-        # Hover can recolour the row. Recheck both the question and the
-        # unique answer, never just the old position or a generic "Oui".
+    if name in DIALOGS or name == "exit_npc":
+        # Verify with the same recognition rules used to pick the target.
         final = recognize(name, frame, origin, templates)
         if not final or not near(context, final[1]):
-            raise RuntimeError("Dialogue changed: " + name)
+            kind = "Dialogue" if name in DIALOGS else "Screen"
+            raise RuntimeError(f"{kind} changed: {name}")
         current = final[2]
     else:
         if not _still_visible(frame, origin, context, _patterns(templates, name, "context")):

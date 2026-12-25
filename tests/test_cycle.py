@@ -220,3 +220,19 @@ class CycleRecognitionTests(unittest.TestCase):
         ):
             cycle.move_cursor(30, 40)
         move.assert_not_called()
+
+    def test_original_exit_template_wins_over_partial_decoy(self):
+        self.place("exit_npc", "context", 1, 40, 30)
+        self.place("exit_npc", "target", 1, 410, 240)
+        _, decoy = cycle._patterns(self.templates, "exit_npc", "target")
+        h, w = decoy.shape
+        self.frame[230:230+h, 720:720+w] = decoy
+        match = cycle.recognize("exit_npc", self.frame, (0, 0), self.templates)
+        self.assertEqual(match[2][:2], (410, 240))
+
+    def test_original_sortir_matches_when_dialogue_is_spread_out(self):
+        self.place("sortir", "context", 1, 40, 30)
+        self.place("sortir", "target", 1, 650, 345)
+        match = cycle.recognize("sortir", self.frame, (0, 0), self.templates)
+        self.assertEqual(match[2][:2], (650, 345))
+        self.assertTrue(cycle._confirmed(match, self.frame, (0, 0), self.templates))
