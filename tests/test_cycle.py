@@ -1,5 +1,6 @@
 """Offline regression tests for Skip Enutrosor screen recognition."""
 import unittest
+from itertools import count
 from unittest.mock import patch
 
 import cv2
@@ -93,21 +94,30 @@ class CycleRecognitionTests(unittest.TestCase):
         self.assertIsNone(cycle.recognize("entry_npc", self.frame, (0, 0), self.templates))
 
     def test_full_cycle_and_direct_entry(self):
-        # Exercise detection, confirmation, pre-click checks and transitions,
-        # replacing only the physical screen and mouse.
-        for start in ("level", "result", "sortir"):
-            steps = cycle.NAMES[cycle.NAMES.index(start):]
-            if start == "result":
-                steps = [n for n in steps if n != "yes"]
-            screens = {}
-            for name in steps:
-                self.frame.fill(18)
-                self.place(name, "context", 1.11, 25, 36)
-                if name != "inside":
-                    self.place(name, "target", 1.11, 38, 240)
-                    if name in ("door", "entry_npc"):
-                        self.frame[240:, 38:53] = 96
-                screens[name] = self.frame.copy()
+        # Keep each screen visible until a simulated click advances it.
+        exit_steps = ["exit_npc", "sortir"]
+        entry_steps = ["door", "entry_npc", "key", "yes", "inside"]
+        sequences = (
+            ["nouveaute", "level", "result"] + exit_steps + entry_steps,
+            ["level", "result"] + exit_steps + ["door", "entry_npc", "key", "inside"],
+            ["result"] + exit_steps + entry_steps,
+            ["exit_npc", "nouveaute", "exit_npc", "sortir"] + entry_steps,
+            ["sortir"] + entry_steps,
+            entry_steps,
+            entry_steps[1:],
+            entry_steps[2:],
+            entry_steps[3:],
+        )
+        screens = {}
+        for name in cycle.NAMES:
+            self.frame.fill(18)
+            self.place(name, "context", 1.11, 25, 36)
+            if name != "inside":
+                self.place(name, "target", 1.11, 38, 240)
+                if name in ("door", "entry_npc"):
+                    self.frame[240:, 38:53] = 96
+            screens[name] = self.frame.copy()
+        for steps in sequences:
             clicked = []
             origin = (-960, 50)
             reads = 0
@@ -115,7 +125,7 @@ class CycleRecognitionTests(unittest.TestCase):
             def capture():
                 nonlocal reads
                 reads += 1
-                self.assertLess(reads, 50, (clicked, "no transition"))
+                self.assertLess(reads, 40, (clicked, "no transition"))
                 return screens[steps[len(clicked)]], origin
 
             def click(x, y):
@@ -130,7 +140,7 @@ class CycleRecognitionTests(unittest.TestCase):
                     raise InterruptedError("completed")
 
             with (
-                self.subTest(start=start),
+                self.subTest(steps=steps),
                 patch.object(cycle.u, "GetForegroundWindow", return_value=200),
                 patch.object(cycle.u, "IsWindow", return_value=True),
                 patch.object(cycle, "screenshot", side_effect=capture),
@@ -142,19 +152,101 @@ class CycleRecognitionTests(unittest.TestCase):
             self.assertEqual(clicked, steps[:-1])
             self.assertIsNone(cycle.GAME)
 
-    def test_missed_action_retries_only_once(self):
-        self.place("sortir", "context", 1, 70, 55)
-        self.place("sortir", "target", 1, 75, 260)
-        prior = cycle.recognize("sortir", self.frame, (0, 0), self.templates)
-        self.assertIsNotNone(prior)
+    def test_stacked_popups_choose_only_the_lit_close_button(self):
+        self.place("nouveaute", "context", 1, 320, 80)
+        self.place("nouveaute", "target", 1, 300, 400)
+        self.place("nouveaute", "target", 1, 300, 445)
+        self.frame[445:480] //= 2
+        self.place("exit_npc", "context", 1, 5, 15)
+        self.place("exit_npc", "target", 1, 65, 180)
+        match = cycle.scan(self.frame, (0, 0), self.templates, entering=False)
+        self.assertEqual(match[0], "nouveaute")
+        self.assertAlmostEqual(match[2][1], 400, delta=3)
+        self.frame[400:440] //= 2
+        self.assertIsNone(cycle.scan(self.frame, (0, 0), self.templates, entering=False))
+
+    def test_dialogues_take_priority_over_visible_npcs(self):
+        for npc, dialog in (("exit_npc", "sortir"), ("entry_npc", "key"), ("entry_npc", "yes")):
+            with self.subTest(dialog=dialog):
+                self.frame.fill(18)
+                self.place(npc, "context", 1, 5, 15)
+                self.place(npc, "target", 1, 100, 190)
+                self.place(dialog, "context", 1, 330, 120)
+                self.place(dialog, "target", 1, 340, 290)
+                event = cycle.scan(self.frame, (0, 0), self.templates, entering=npc == "entry_npc")
+                self.assertEqual(event[0], dialog)
+
+    def test_popup_arriving_during_movement_cancels_stale_click(self):
+        self.place("exit_npc", "context", 1, 5, 15)
+        self.place("exit_npc", "target", 1, 100, 190)
+        event = cycle.recognize("exit_npc", self.frame, (0, 0), self.templates)
+        self.place("nouveaute", "context", 1, 320, 80)
+        self.place("nouveaute", "target", 1, 300, 400)
         with (
-            patch.object(cycle.time, "monotonic", side_effect=[0, 4, 4, 6, 95]),
+            patch.object(cycle.u, "GetForegroundWindow", return_value=200),
             patch.object(cycle, "screenshot", return_value=(self.frame, (0, 0))),
-            patch.object(cycle, "click_match") as click,
-            self.assertRaises(TimeoutError),
+            patch.object(cycle, "click_background") as click,
+            self.assertRaises(cycle.SceneChanged),
         ):
-            cycle.wait_for(["door"], self.templates, lambda _: None, 90, retry=prior)
-        click.assert_called_once()
+            cycle.click_match(event, self.templates, lambda _: None)
+        click.assert_not_called()
+
+    def test_scan_recovers_after_long_wait_and_suppresses_duplicate_key(self):
+        # Blank frames, a missed door click, then an unchanged key dialogue.
+        actions = [None, None, "door", "door", "door", "key", "key", "key", "inside"]
+        clock = count(0, 100)
+        frames = iter(actions)
+        clicked = []
+
+        def select(*args, **kwargs):
+            name = next(frames)
+            if name:
+                return name, (0, 0, 40, 40), (60, 60, 50, 50) if name != "inside" else None
+
+        def click(event, *args):
+            if not clicked:
+                clicked.append("drag")
+                raise cycle.PointerBusy
+            clicked.append(event[0])
+
+        def log(message):
+            if message.startswith("Cycle complete"):
+                raise InterruptedError("completed")
+
+        with (
+            patch.object(cycle, "screenshot", return_value=(self.frame, (0, 0))),
+            patch.object(cycle, "scan", side_effect=select),
+            patch.object(cycle, "click_match", side_effect=click),
+            patch.object(cycle, "_confirmed", return_value=True),
+            patch.object(cycle.time, "monotonic", side_effect=clock),
+            patch.object(cycle.time, "sleep"),
+            self.assertRaisesRegex(InterruptedError, "completed"),
+        ):
+            cycle._watch(self.templates, log)
+        self.assertEqual(clicked, ["drag", "door", "door", "key"])
+
+    def test_stale_door_keeps_exit_search_active(self):
+        phases = []
+        events = iter(["door", "result", "exit_npc", "door", "key", "inside"])
+
+        def select(frame, origin, templates, entering, **kwargs):
+            phases.append(entering)
+            return next(events), (0, 0, 40, 40), (50, 60, 50, 50)
+
+        def log(message):
+            if message.startswith("Cycle complete"):
+                raise InterruptedError("completed")
+
+        with (
+            patch.object(cycle, "screenshot", return_value=(self.frame, (0, 0))),
+            patch.object(cycle, "scan", side_effect=select),
+            patch.object(cycle, "click_match", side_effect=[cycle.SceneChanged, None, None, None, None]),
+            patch.object(cycle, "_confirmed", return_value=True),
+            patch.object(cycle.time, "sleep"),
+            self.assertRaisesRegex(InterruptedError, "completed"),
+        ):
+            cycle._watch(self.templates, log)
+        self.assertEqual(phases, [False, False, False, False, True, True])
 
     def test_dialogue_disappears_before_click(self):
         self.place("yes", "context", 1, 60, 50)
@@ -204,15 +296,7 @@ class CycleRecognitionTests(unittest.TestCase):
             self.assertEqual(pointer[0], paths.call_args.args[1])
             self.assertEqual([event.args[0] for event in click.call_args_list], [2, 4])
 
-    def test_drag_reacquires_target_and_f12_interrupts_motion(self):
-        match = ("door", (1, 1, 10, 10), (30, 30, 40, 40))
-        with (
-            patch.object(cycle, "_click_match", side_effect=[cycle.PointerBusy, None]) as attempt,
-            patch.object(cycle, "wait_for", return_value=match) as wait,
-        ):
-            cycle.click_match(match, self.templates, lambda _: None)
-            wait.assert_called_once()
-            self.assertEqual(attempt.call_count, 2)
+    def test_f12_interrupts_motion(self):
         with (
             patch.object(cycle.u, "GetAsyncKeyState", return_value=0x8000),
             patch.object(cycle.u, "SetCursorPos") as move,

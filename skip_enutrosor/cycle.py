@@ -1,8 +1,7 @@
 # Dofus cycle. F12 stops immediately; only run with the game visible.
 # In Dofus_templates/, use distinct cropped PNGs named <step>_context.png and <step>_target.png.
 # Context identifies the screen; target identifies the button or NPC to click.
-# Steps: level, result, exit_npc, sortir, door, entry_npc, key, yes, inside.
-# The level popup and key confirmation can be skipped. Inside needs only context.
+# Match the visible action in the exit or entry phase. Popups take priority.
 import ctypes as C
 from ctypes import wintypes as W
 from pathlib import Path
@@ -33,13 +32,18 @@ u.SetCursorPos.argtypes = [C.c_int, C.c_int]
 u.GetAsyncKeyState.argtypes = [C.c_int]
 u.GetAsyncKeyState.restype = C.c_short
 ROOT = Path(__file__).resolve().parent / "Dofus_templates"
-NAMES = ["level", "result", "exit_npc", "sortir", "door", "entry_npc", "key", "yes", "inside"]
+POPUPS = ("nouveaute", "level", "result")
+EXIT_ACTIONS = ("sortir", "exit_npc")
+ENTRY_ACTIONS = ("yes", "key", "entry_npc", "door")
+NAMES = (*POPUPS, *EXIT_ACTIONS, *ENTRY_ACTIONS, "inside")
 THRESHOLD = 0.91
 POLL_INTERVAL = 0.03
 CLICK_HOLD = 0.02
 GAME = None
 STOP = None
 RUN_LOCK = Lock()
+
+
 def load_templates():
     data = {}
     for name in NAMES:
@@ -51,6 +55,9 @@ def load_templates():
             image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
             if image is None or min(image.shape) < 8 or image.std() < 5:
                 raise SystemExit("Invalid or uninformative image: " + str(path))
+            if name == "nouveaute":
+                # Both supplied crops are zoomed to about twice the usual UI size.
+                image = cv2.resize(image, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
             data[(name, kind)] = image
     for kind in ("context", "target"):
         path = ROOT / f"result_{kind}_alt.png"
@@ -207,7 +214,13 @@ def _preview(frame):
     return cv2.resize(frame, size, interpolation=cv2.INTER_AREA), reduction
 
 
-def locate(frame, *patterns, preview=None):
+def _lit(frame, box):
+    # Correlation alone also accepts a darkened FERMER behind the active modal.
+    x, y, w, h = box
+    return cv2.countNonZero(cv2.inRange(frame[y:y+h, x:x+w], 205, 255)) >= 4
+
+
+def locate(frame, *patterns, preview=None, require_lit=False):
     if preview is None:
         preview = _preview(frame)
     small, reduction = preview
@@ -220,7 +233,7 @@ def locate(frame, *patterns, preview=None):
                 if abs(cx - bx - bw / 2) < bw / 4 and abs(cy - by - bh / 2) < bh / 4:
                     continue
             hit = _refine(frame, pattern, *candidate)
-            if hit is None:
+            if hit is None or (require_lit and not _lit(frame, hit[1:])):
                 continue
             if best is not None:
                 _, bx, by, bw, bh = best
@@ -315,10 +328,11 @@ def _dialog_context(frame, rows, target, pattern, scale):
     return None
 
 
-def _dialog(name, frame, origin, templates):
+def _dialog(name, frame, origin, templates, rows=None):
     pattern = templates[name, "target"]
     px, py, pw, ph = _letters(pattern)
-    rows = list(_text_rows(frame))
+    if rows is None:
+        rows = list(_text_rows(frame))
     possible, matches = [], []
     for target in rows:
         x, y, w, h = target
@@ -409,6 +423,8 @@ def _read_dialog(name, frame, origin, rows, possible):
 def _patterns(templates, name, kind):
     base = templates[name, kind]
     alt = templates.get((name, kind, "alt"))
+    if name == "nouveaute" and kind == "target":
+        alt = templates.get(("level", "target"))
     if kind == "target" and name in ("door", "entry_npc", "exit_npc"):
         # Exclude animated scenery and the outline highlighted on hover.
         h, w = base.shape
@@ -456,27 +472,43 @@ def _recognize_original(name, frame, origin, templates):
     return name, absolute(context, origin), absolute(target, origin)
 
 
-def recognize(name, frame, origin, templates):
-    if name in DIALOGS:
-        match = _dialog(name, frame, origin, templates)
-        if match is None and name == "sortir":
-            match = _recognize_original(name, frame, origin, templates)
-        return match
-    if name == "exit_npc":
-        # Prefer the full sprite. A cropped patch can also match scenery.
-        original = _recognize_original(name, frame, origin, templates)
-        if original is not None:
-            return original
-    preview = _preview(frame)
-    context = locate(frame, *_patterns(templates, name, "context"), preview=preview)
+def _popup(name, frame, origin, templates, preview):
+    context = locate(frame, *_patterns(templates, name, "context"),
+                     preview=preview, require_lit=True)
     if context is None:
         return None
-    target = None
-    if name != "inside":
-        target = locate(frame, *_patterns(templates, name, "target"), preview=preview)
-        if target is None:
-            return None
+    target = locate(frame, *_patterns(templates, name, "target"),
+                    preview=preview, require_lit=True)
     return name, absolute(context, origin), absolute(target, origin)
+
+
+def recognize(name, frame, origin, templates, *, preview=None, full_search=True):
+    if name in DIALOGS:
+        match = _dialog(name, frame, origin, templates)
+        if match is None and name == "sortir" and full_search:
+            match = _recognize_original(name, frame, origin, templates)
+        return match
+    if preview is None:
+        preview = _preview(frame)
+    if name in POPUPS:
+        popup = _popup(name, frame, origin, templates, preview)
+        return popup if popup and popup[2] else None
+    context = locate(frame, *_patterns(templates, name, "context"), preview=preview)
+    if context is not None:
+        if name == "inside":
+            return name, absolute(context, origin), None
+        # Prefer a complete exit sprite over a partial match in the scenery.
+        if name == "exit_npc":
+            target = locate(frame, templates[name, "target"], preview=preview)
+            if target is None:
+                target = locate(frame, *_patterns(templates, name, "target"), preview=preview)
+        else:
+            target = locate(frame, *_patterns(templates, name, "target"), preview=preview)
+        if target is not None:
+            return name, absolute(context, origin), absolute(target, origin)
+    if name == "exit_npc" and full_search:
+        return _recognize_original(name, frame, origin, templates)
+    return None
 
 
 def _still_visible(frame, origin, box, patterns):
@@ -497,7 +529,7 @@ def _still_visible(frame, origin, box, patterns):
 
 def _confirmed(previous, frame, origin, templates):
     name, context, target = previous
-    if name in DIALOGS:
+    if name in DIALOGS or name in POPUPS:
         current = recognize(name, frame, origin, templates)
         return bool(current and near(context, current[1]) and near(target, current[2]))
     if not _still_visible(frame, origin, context, _patterns(templates, name, "context")):
@@ -516,51 +548,51 @@ def near(a, b):
     )
 
 
-def wait_for(names, templates, log, timeout=None, retry=None):
-    start, previous = time.monotonic(), None
-    capture_blocked = False
-    log("Waiting: " + ", ".join(names))
-    while timeout is None or time.monotonic() - start < timeout:
-        try:
-            frame, origin = screenshot()
-            if previous and previous[0] not in DIALOGS and _confirmed(previous, frame, origin, templates):
-                check()
-                return previous
-            current = None
-            for name in names:
-                current = recognize(name, frame, origin, templates)
-                if current:
-                    break
-            # A missed mouse event must not cause a 90-second stall. Recheck the
-            # original action once, and only if the expected next screen is absent.
-            if not current and retry and time.monotonic() - start >= 3:
-                prior, retry = retry, None
-                again = recognize(prior[0], frame, origin, templates)
-                if again and near(again[1], prior[1]) and near(again[2], prior[2]):
-                    log("Retrying unchanged target: " + prior[0])
-                    click_match(again, templates, log)
-                    previous = None
-                    continue
-            check()
-        except BackgroundUnavailable:
-            paused_at = time.monotonic()
-            if not capture_blocked:
-                log("Waiting for a readable Dofus window. Restore it if minimized.")
-            capture_blocked = True
-            previous = None
-            time.sleep(POLL_INTERVAL)
-            start += time.monotonic() - paused_at
+def scan(frame, origin, templates, entering, *, full_search=False):
+    """Select one foreground action, including a direct start on the entry map."""
+    preview = _preview(frame)
+    for name in POPUPS:
+        if (name, "context") not in templates:
             continue
-        if capture_blocked:
-            log("Dofus capture restored. Checking the game screen again.")
-            capture_blocked = False
-        if (current and previous and current[0] == previous[0]
-                and near(current[1], previous[1]) and near(current[2], previous[2])):
-            return current
-        previous = current
-        if current is None:
-            time.sleep(POLL_INTERVAL)
-    raise TimeoutError("Screen not recognized: " + ", ".join(names))
+        popup = _popup(name, frame, origin, templates, preview)
+        if popup:
+            # An active title without a unique, lit button blocks clicks behind it.
+            return popup if popup[2] else None
+
+    rows = list(_text_rows(frame))
+    if entering:
+        actions = ("inside", *ENTRY_ACTIONS)
+    else:
+        # A map change can complete before we see Sortir. An entry match
+        # switches phases even if the previous action was never observed.
+        actions = (*EXIT_ACTIONS, *ENTRY_ACTIONS)
+    for name in actions:
+        if name in DIALOGS:
+            event = _dialog(name, frame, origin, templates, rows)
+            if not event and name == "sortir":
+                # The NPC remains visible behind some wide dialogue layouts.
+                # Check both original crops before considering that NPC.
+                context = locate(frame, templates[name, "context"], preview=preview)
+                if context:
+                    target = locate(frame, templates[name, "target"], preview=preview)
+                    if target:
+                        return name, absolute(context, origin), absolute(target, origin)
+                    return _recognize_original(name, frame, origin, templates) if full_search else None
+        else:
+            event = recognize(name, frame, origin, templates, preview=preview, full_search=False)
+        if event:
+            return event
+    # Keep the standalone matcher for difficult frames, off the common path.
+    if full_search and not entering:
+        for name in EXIT_ACTIONS:
+            event = _recognize_original(name, frame, origin, templates)
+            if event:
+                return event
+    return None
+
+
+class SceneChanged(RuntimeError):
+    """Another action took priority between observation and the click."""
 
 
 def cursor():
@@ -570,15 +602,6 @@ def cursor():
 
 
 def click_match(match, templates, log):
-    while True:
-        try:
-            _click_match(match, templates, log)
-            return
-        except (FocusLost, BackgroundUnavailable, PointerBusy):
-            match = wait_for([match[0]], templates, log, timeout=90)
-
-
-def _click_match(match, templates, log):
     check()
     name, context, target = match
     foreground = u.GetForegroundWindow() == GAME
@@ -589,24 +612,20 @@ def _click_match(match, templates, log):
         move_cursor(tx, ty)
 
     frame, origin = screenshot()
-    if name in DIALOGS or name == "exit_npc":
-        # Verify with the same recognition rules used to pick the target.
-        final = recognize(name, frame, origin, templates)
-        if not final or not near(context, final[1]):
-            kind = "Dialogue" if name in DIALOGS else "Screen"
-            raise RuntimeError(f"{kind} changed: {name}")
-        current = final[2]
-    else:
-        if not _still_visible(frame, origin, context, _patterns(templates, name, "context")):
-            raise RuntimeError("Screen changed: " + name)
-        # A second matching target must cancel the click.
-        current = absolute(locate(frame, *_patterns(templates, name, "target")), origin)
+    # Moving the pointer may coincide with a new popup or a map transition.
+    # Re-evaluate the whole phase so a stale click cannot reach the next screen.
+    final = scan(frame, origin, templates, name in ENTRY_ACTIONS,
+                 full_search=name in EXIT_ACTIONS)
     check()
+    if not final or final[0] != name or not near(context, final[1]):
+        kind = "Dialogue" if name in DIALOGS else "Screen"
+        raise SceneChanged(f"{kind} changed: {name}")
+    current = final[2]
     if not near(target, current):
-        raise RuntimeError("Target changed: " + name)
+        raise SceneChanged("Target changed: " + name)
     x, y, w, h = current
     if not (x <= tx < x + w and y <= ty < y + h):
-        raise RuntimeError("Target moved: " + name)
+        raise SceneChanged("Target moved: " + name)
 
     if foreground:
         require_foreground()
@@ -674,16 +693,64 @@ def move_cursor(tx, ty, *, correction=False):
 
 u.mouse_event.argtypes = [W.DWORD, W.DWORD, W.DWORD, W.DWORD, C.c_size_t]
 
-NEXT_SCREENS = {
-    "level": ("result",),
-    "result": ("exit_npc",),
-    "exit_npc": ("sortir",),
-    "sortir": ("door",),
-    "door": ("entry_npc",),
-    "entry_npc": ("key",),
-    "key": ("inside", "yes"),
-    "yes": ("inside",),
-}
+def _watch(templates, log):
+    entering = False
+    previous = last_click = None
+    retry_at = next_full_search = 0.0
+    capture_blocked = False
+    log("Looking for FERMER, Sortir, the exit NPC or the entrance.")
+    while True:
+        check()
+        try:
+            frame, origin = screenshot()
+            if capture_blocked:
+                log("Dofus capture restored. Checking the game screen again.")
+                capture_blocked = False
+            # Require two frames. Reuse the previous coordinates only for
+            # verification. Every click is checked against a fresh phase scan.
+            if previous and _confirmed(previous, frame, origin, templates):
+                event = previous
+            else:
+                now = time.monotonic()
+                full_search = now >= next_full_search
+                event = scan(frame, origin, templates, entering, full_search=full_search)
+                if full_search:
+                    next_full_search = time.monotonic() + 2.0
+                previous = event
+                if event is None:
+                    time.sleep(POLL_INTERVAL)
+                continue
+
+            previous = None
+            name = event[0]
+            if name == "inside":
+                entering = False
+                last_click = None
+                log("Cycle complete. Watching for the next exit.")
+                continue
+            if (last_click and last_click[0] == name and near(last_click[2], event[2])
+                    and (name in ("key", "yes") or time.monotonic() < retry_at)):
+                time.sleep(POLL_INTERVAL)
+                continue
+            click_match(event, templates, log)
+            # Only commit a phase change once input was delivered. A new fight
+            # result also recovers a missed inside screen on a slow capture.
+            if name in ENTRY_ACTIONS and not entering:
+                entering = True
+                log("Looking for the door, entry NPC, key or confirmation.")
+            elif name == "result":
+                entering = False
+            last_click = event
+            retry_at = time.monotonic() + (0.8 if name in POPUPS else 2.0)
+        except BackgroundUnavailable:
+            if not capture_blocked:
+                log("Waiting for a readable Dofus window. Restore it if minimized.")
+            capture_blocked = True
+            previous = None
+            time.sleep(POLL_INTERVAL)
+        except (FocusLost, PointerBusy, SceneChanged):
+            previous = None
+            time.sleep(POLL_INTERVAL)
 
 
 def run(window, templates, stop, log):
@@ -692,19 +759,7 @@ def run(window, templates, stop, log):
         raise RuntimeError("A cycle is already running on this PC")
     GAME, STOP = window, stop
     try:
-        initial = ["level", "result"] if ("level", "context") in templates else ["result"]
-        # Allow restarting on an already open dungeon dialogue. After re-entry
-        # wait strictly for the next result, never for an unrelated map or NPC.
-        names = initial + list(DIALOGS)
-        while True:
-            event = wait_for(names, templates, log)
-            while event[0] != "inside":
-                click_match(event, templates, log)
-                # Never repeat key handover or confirmation during a slow load.
-                retry = event if event[0] in ("sortir", "door") else None
-                event = wait_for(NEXT_SCREENS[event[0]], templates, log, 90, retry=retry)
-            names = initial
-            log("Cycle complete. Waiting for the next fight to finish.")
+        _watch(templates, log)
     finally:
         GAME, STOP = None, None
         RUN_LOCK.release()
