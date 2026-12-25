@@ -144,8 +144,8 @@ class ControllerApp:
                                   style="AER.Treeview", selectmode="extended")
         for col, title, width in (
             ("device", "Device", 190), ("state", "Agent status", 205),
-            ("target", "Local area", 100), ("green", "Trigger", 105),
-            ("clicks", "Clicks", 70), ("seen", "Last seen", 100),
+            ("target", "Detection", 100), ("green", "Trigger", 105),
+            ("clicks", "F1 presses", 90), ("seen", "Last seen", 100),
         ):
             self.table.heading(col, text=title)
             self.table.column(col, width=width, anchor="w" if col in ("device", "state") else "center")
@@ -293,7 +293,7 @@ class ControllerApp:
             elif online:
                 state = "Connected · stopped"
             values = (item.get("name", device_id), state,
-                      "SET" if item.get("area_set") else "NOT SET",
+                      "Marked" if item.get("area_set") else "Auto",
                       "READY" if item.get("green") else "WAIT",
                       item.get("clicks", 0), f"{age}s ago" if online else "—")
             if device_id in existing:

@@ -1,12 +1,10 @@
-"""Signed UDP/HTTP helpers for Skip Enutrosor."""
+"""Signed HTTP helpers for Skip Enutrosor."""
 
 import hashlib
 import hmac
 import json
-import time
 
 HTTP_PORT = 8766
-UDP_PORT = 8767
 
 
 def dump(data):
@@ -26,21 +24,3 @@ def open_envelope(token, raw):
     if not hmac.compare_digest(expected, str(envelope.get("signature", ""))):
         raise ValueError("Bad signature")
     return data
-
-
-def make_run_packet(token, command_id, sequence):
-    return sign_envelope(token, {
-        "type": "run",
-        "command_id": int(command_id),
-        "sequence": sequence,
-        "ts": int(time.time()),
-    })
-
-
-def read_run_packet(token, raw):
-    data = open_envelope(token, raw)
-    if data.get("type") != "run":
-        raise ValueError("Not a run packet")
-    if abs(int(data.get("ts", 0)) - int(time.time())) > 30:
-        raise ValueError("Expired packet")
-    return int(data["command_id"]), data.get("sequence") or []

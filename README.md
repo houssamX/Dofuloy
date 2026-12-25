@@ -44,7 +44,7 @@ Select the game window, start map capture, and choose the character connection. 
 
 ## LAN tools
 
-- **Auto End Round** — Open **HOST** on the controlling PC and **GUEST** on each monitored PC. Enter the host IP and token, select the screen, and mark the full **END OF TURN** button including its text.
-- **Skip Enutrosor** — Open **HOST** on the controlling PC. On each guest, enter the host IP and token, record the clicks, and press **CONNECT**. Use **SEND** on the host to run the sequence.
+- **Auto End Round** — Choose the game screen and press **Start** in **LOCAL**, or connect each **GUEST** to **HOST** and start it from there. Keep Dofus in focus and bind **F1** to end the turn. The watcher presses it once when the visible **END OF TURN** or **FIN DE TOUR** button turns green. If the button stays green for 1.5 seconds, the watcher verifies it again, clicks once and restores the cursor. Uncheck **Click once if still green after F1** for keyboard-only mode. If several Dofus windows share a screen, use **Select button area** to choose one.
+- **Skip Enutrosor** — Open **HOST** on the controlling PC. On each **GUEST**, enter the Host IP and token, connect, choose **Arm game window**, then switch to Dofus within five seconds. You can switch windows after arming. Leave Dofus open and restore it if background capture stops. When the Guest is ready, start the cycle from Host. The Guest handles the result, exit, and re-entry using its bundled templates. Press **F12** on the Guest to stop.
 
 Allow the app through Windows Firewall on private networks when prompted. For Chasse or Claim All Zaaps, **Ctrl+Alt+S** stops the route.

@@ -3,11 +3,9 @@
 import hashlib
 import hmac
 import json
-import math
 import os
 from pathlib import Path
 import queue
-import random
 import threading
 import time
 import tkinter as tk
@@ -16,16 +14,21 @@ import urllib.request
 import uuid
 import ctypes
 import re
-from difflib import SequenceMatcher
+from functools import lru_cache
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
 except Exception:
     pass
 
-import pyautogui
+import cv2
+import numpy as np
+import psutil
+import win32api
+import win32con
+import win32process
 import win32gui
-from PIL import Image, ImageGrab, ImageOps, ImageEnhance, ImageChops, ImageStat
+from PIL import Image, ImageGrab, ImageOps
 import pytesseract
 
 _TESSERACT_DEFAULT = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
@@ -48,188 +51,240 @@ def settings_path():
     return path / "auto_end_round_agent.json"
 
 
-def _is_green(rgb):
-    r, g, b = rgb
-    # The inactive button is bronze/brown, so require green to clearly exceed red too.
-    return (g > 100 and r > 40 and g > r * 1.08 and g > b * 1.45
-            and r > b * 1.25)
+def _green_mask(rgb):
+    # The active button is yellow-green. Bronze and gray are inactive.
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    return cv2.inRange(hsv, (32, 75, 95), (55, 255, 255))
 
 
-def sample_button(area):
-    """Read the selected button area and return green ratio, average RGB, and image."""
-    x1, y1, x2, y2 = map(int, area)
-    image = ImageGrab.grab(bbox=(x1, y1, x2, y2), all_screens=True).convert("RGB")
-    pixels = list(image.getdata())
-    matches = sum(_is_green(pixel) for pixel in pixels)
-    average = tuple(sum(pixel[i] for pixel in pixels) // len(pixels) for i in range(3))
-    return matches / max(len(pixels), 1), average, image
-
-
-def button_shape_looks_valid(area):
-    x1, y1, x2, y2 = map(int, area)
-    width, height = x2 - x1, y2 - y1
-    ratio = width / max(height, 1)
-    return width >= 100 and height >= 30 and 2.0 <= ratio <= 6.0
-
-
-def button_text_matches(image):
-    # Compare the selected button against the supplied in-game reference first.
-    # This supports the French label even when OCR struggles with its outlined font.
-    assets = Path(__file__).parent / "assets"
-    references = (
-        (assets / "fin_de_tour_reference.png", (8, 20, 183, 76)),
-        (assets / "fin_de_tour_reference_compact.png", None),
-    )
-    for reference_path, crop_box in references:
-        try:
-            with Image.open(reference_path) as reference_source:
-                reference = reference_source.convert("RGB")
-                if crop_box:
-                    reference = reference.crop(crop_box)
-            candidate = image.convert("RGB").resize(reference.size, Image.Resampling.LANCZOS)
-            reference_gray = ImageOps.grayscale(reference)
-            candidate_gray = ImageOps.grayscale(candidate)
-            mean_difference = ImageStat.Stat(ImageChops.difference(reference_gray, candidate_gray)).mean[0]
-            if mean_difference <= 52:
-                return True, f"reference image match ({mean_difference:.1f})"
-        except (OSError, ValueError):
-            # Keep OCR available if a reference asset is missing.
+def _button_regions(rgb):
+    mask = _green_mask(rgb)
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    for contour in contours:
+        x, y, w, h = cv2.boundingRect(contour)
+        if w < 70 or h < 17 or not 2.5 <= w / h <= 5.5:
             continue
-
-    # The button is often captured together with its dark frame and nearby UI.
-    # OCR the full selection and its central label area with several layouts and
-    # contrast treatments, since Tesseract may split the French words differently.
-    w, h = image.size
-    crops = [image, image.crop((int(w * 0.12), int(h * 0.12), int(w * 0.88), int(h * 0.88)))]
-    recognized = []
-
-    def has_word(text, target):
-        # OCR commonly confuses similar characters in the outlined button font.
-        text = text.replace("1", "I").replace("|", "I").replace("0", "O")
-        words = re.findall(r"[A-Z]+", text)
-        for word in words:
-            if SequenceMatcher(None, word, target).ratio() >= 0.72:
-                return True
-            for start in range(len(word)):
-                piece = word[start:start + len(target)]
-                if len(piece) == len(target) and SequenceMatcher(None, piece, target).ratio() >= 0.72:
-                    return True
-        return False
-
-    for crop in crops:
-        gray = ImageOps.grayscale(crop)
-        contrast = ImageEnhance.Contrast(gray).enhance(2.2)
-        threshold = contrast.point(lambda value: 255 if value > 145 else 0)
-        for prepared in (gray, contrast, threshold, ImageOps.invert(threshold)):
-            prepared = prepared.resize((prepared.width * 3, prepared.height * 3), Image.Resampling.LANCZOS)
-            for psm in (6, 7, 11):
-                text = pytesseract.image_to_string(
-                    prepared, config=f"--oem 3 --psm {psm}"
-                ).upper()
-                recognized.append(text.strip())
-                compact = re.sub(r"[^A-Z]", "", text)
-                for expected in ("FINDETOUR", "ENDOFTURN"):
-                    if expected in compact:
-                        return True, text.strip()
-                # The word pair remains distinctive if OCR misses the small
-                # middle word ("DE" or "OF") in this stylized label.
-                if ((has_word(text, "FIN") and has_word(text, "TOUR")) or
-                        (has_word(text, "END") and has_word(text, "TURN"))):
-                    return True, text.strip()
-    return False, next((text for text in recognized if text), "")
+        if cv2.countNonZero(mask[y:y+h, x:x+w]) >= w * h * 0.45:
+            yield x, y, w, h
 
 
-def focus_game_for_area(area):
-    """Bring the Dofus window covering the selected button to the front."""
-    x1, y1, x2, y2 = map(int, area)
-    center = ((x1 + x2) // 2, (y1 + y2) // 2)
+def _normalized_button(rgb):
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    return cv2.resize(gray, (168, 44), interpolation=cv2.INTER_LINEAR)
 
-    def is_game(hwnd):
-        return "Release" in win32gui.GetWindowText(hwnd)
 
+@lru_cache(maxsize=1)
+def _reference_labels():
+    labels = []
+    assets = Path(__file__).parent / "assets"
+    for name in ("fin_de_tour_reference.png", "fin_de_tour_reference_compact.png"):
+        with Image.open(assets / name) as image:
+            rgb = np.asarray(image.convert("RGB"))
+        x, y, w, h = max(_button_regions(rgb), key=lambda box: box[2] * box[3])
+        normalized = _normalized_button(rgb[y:y+h, x:x+w])
+        labels.append(normalized[14:31, 28:140].copy())
+    return labels
+
+
+@lru_cache(maxsize=16)
+def _ocr_label(pixels):
+    # Only unfamiliar labels (e.g. English) need the slower OCR path.
+    label = Image.frombytes("L", (168, 44), pixels)
+    prepared = ImageOps.autocontrast(label.resize((504, 132), Image.Resampling.LANCZOS))
     try:
-        foreground = win32gui.GetForegroundWindow()
-        if is_game(foreground):
-            return True
-
-        candidates = []
-        def collect(hwnd, _):
-            if not win32gui.IsWindowVisible(hwnd) or not is_game(hwnd):
-                return
-            try:
-                left, top, right, bottom = win32gui.GetWindowRect(hwnd)
-                if left <= center[0] < right and top <= center[1] < bottom:
-                    candidates.append(hwnd)
-            except Exception:
-                pass
-
-        win32gui.EnumWindows(collect, None)
-        if not candidates:
-            return False
-        target = candidates[0]
-        win32gui.ShowWindow(target, 9)  # SW_RESTORE
-        win32gui.SetForegroundWindow(target)
-        time.sleep(0.12)
-        return is_game(win32gui.GetForegroundWindow())
-    except Exception:
+        text = pytesseract.image_to_string(prepared, config="--psm 7", timeout=1)
+    except (OSError, RuntimeError):
         return False
+    compact = re.sub("[^A-Z]", "", text.upper().replace("0", "O").replace("1", "I"))
+    return compact in ("FINDETOUR", "ENDOFTURN")
 
 
-def move_mouse_randomly(target):
-    """Move along a randomized, smooth Bezier curve instead of jumping."""
-    start = pyautogui.position()
-    x, y = start.x, start.y
-    ex, ey = target
-    dx, dy = ex - x, ey - y
-    distance = (dx * dx + dy * dy) ** 0.5
-    duration = random.uniform(0.22, 0.48) + min(distance / 6000, 0.22)
-    nx, ny = -dy / max(distance, 1), dx / max(distance, 1)
-    max_bend = min(60, distance * 0.2)
-    min_bend = min(10, max_bend * 0.45)
-    bend1 = random.choice((-1, 1)) * random.uniform(min_bend, max_bend)
-    bend2 = random.choice((-1, 1)) * random.uniform(min_bend, max_bend)
-    c1 = (x + dx * 0.3 + nx * bend1, y + dy * 0.3 + ny * bend1)
-    c2 = (x + dx * 0.7 + nx * bend2, y + dy * 0.7 + ny * bend2)
-    steps = max(12, round(duration * 70))
-    for index in range(1, steps + 1):
-        t = index / steps
-        t = t * t * (3 - 2 * t)
-        u = 1 - t
-        px = round(u**3 * x + 3 * u * u * t * c1[0]
-                   + 3 * u * t * t * c2[0] + t**3 * ex)
-        py = round(u**3 * y + 3 * u * u * t * c1[1]
-                   + 3 * u * t * t * c2[1] + t**3 * ey)
-        pyautogui.moveTo(px, py, _pause=False)
-        time.sleep(duration / steps)
+def _matches_label(rgb):
+    button = _normalized_button(rgb)
+    label = button[9:36, 15:153]
+    if label.max() < 190 or label.std() < 12:
+        return False
+    for reference in _reference_labels():
+        score = cv2.matchTemplate(label, reference, cv2.TM_CCOEFF_NORMED).max()
+        if score >= 0.74:
+            return True
+    return _ocr_label(button.tobytes())
 
 
-def random_click_target(area, recent_points):
-    """Choose a point in the button, avoiding recent click locations."""
-    x1, y1, x2, y2 = map(int, area)
-    pad_x = min(max(2, int((x2 - x1) * 0.18)), max(2, (x2 - x1) // 3))
-    pad_y = min(max(2, int((y2 - y1) * 0.25)), max(2, (y2 - y1) // 3))
-    left, right = x1 + pad_x, x2 - pad_x
-    top, bottom = y1 + pad_y, y2 - pad_y
-    rng = random.SystemRandom()
-    min_distance = max(8, min(right - left, bottom - top) * 0.3)
-    choices = [
-        (rng.randint(left, right), rng.randint(top, bottom))
-        for _ in range(24)
-    ]
-    for point in choices:
-        if all(math.dist(point, previous) >= min_distance for previous in recent_points):
-            return point
-    best = max(
-        choices,
-        key=lambda point: min((math.dist(point, previous) for previous in recent_points), default=float("inf")),
-    )
-    if best not in recent_points:
-        return best
-    for y in range(top, bottom + 1):
-        for x in range(left, right + 1):
-            if (x, y) not in recent_points:
-                return x, y
-    return best
+def find_button(rgb):
+    """Return the one green end-turn button, in image-relative coordinates."""
+    match = None
+    for x, y, w, h in _button_regions(rgb):
+        if _matches_label(rgb[y:y+h, x:x+w]):
+            if match is not None:
+                return None
+            match = (x, y, w, h)
+    return match
+
+
+def _game_window(monitor, area):
+    """Match Dofus windows on the chosen display, using calibration to break ties."""
+    windows = []
+    left, top, right, bottom = monitor
+
+    def collect(hwnd, _):
+        if not win32gui.IsWindowVisible(hwnd) or win32gui.IsIconic(hwnd):
+            return
+        title = win32gui.GetWindowText(hwnd)
+        if "Release" not in title or not ("Dofus" in title or " - " in title):
+            return
+        try:
+            pid = win32process.GetWindowThreadProcessId(hwnd)[1]
+            if psutil.Process(pid).name().casefold() != "dofus.exe":
+                return
+            x1, y1, x2, y2 = win32gui.GetWindowRect(hwnd)
+        except (psutil.Error, win32gui.error):
+            return
+        box = max(left, x1), max(top, y1), min(right, x2), min(bottom, y2)
+        if box[2] - box[0] >= 70 and box[3] - box[1] >= 17:
+            windows.append((hwnd, box))
+
+    win32gui.EnumWindows(collect, None)
+    if len(windows) == 1:
+        return windows[0]
+    if area and windows:
+        center = ((area[0] + area[2]) // 2, (area[1] + area[3]) // 2)
+        owner = win32gui.GetAncestor(win32gui.WindowFromPoint(center), win32con.GA_ROOT)
+        for hwnd, box in windows:
+            if hwnd == owner:
+                return hwnd, box
+    return None
+
+
+def _owns_button(hwnd, box, button):
+    x, y, w, h = button
+    center = box[0] + x + w // 2, box[1] + y + h // 2
+    return win32gui.GetAncestor(win32gui.WindowFromPoint(center), win32con.GA_ROOT) == hwnd
+
+
+class _KeyInput(ctypes.Structure):
+    _fields_ = [("vk", ctypes.c_ushort), ("scan", ctypes.c_ushort),
+                ("flags", ctypes.c_uint), ("time", ctypes.c_uint),
+                ("extra", ctypes.c_size_t)]
+
+
+class _InputData(ctypes.Union):
+    # Win32 INPUT also holds MOUSEINPUT, the largest member of the union.
+    _fields_ = [("key", _KeyInput), ("mouse", ctypes.c_byte * (32 if ctypes.sizeof(ctypes.c_void_p) == 8 else 24))]
+
+
+class _Input(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_uint), ("data", _InputData)]
+
+
+def _send_key(scan, *, release):
+    event = _Input(type=1)  # INPUT_KEYBOARD
+    flags = 0x0008 | (win32con.KEYEVENTF_KEYUP if release else 0)  # KEYEVENTF_SCANCODE
+    event.data.key = _KeyInput(scan=scan, flags=flags)
+    if ctypes.windll.user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(event)) != 1:
+        raise OSError("Windows blocked F1. Check that Dofuloy and Dofus run at the same privilege level.")
+
+
+def _press_f1(hwnd):
+    """Return a waiting reason, or None after a complete press and release."""
+    foreground = win32gui.GetForegroundWindow()
+    if foreground != hwnd:
+        # Only hand off focus from our own controls. Never interrupt another app.
+        if foreground and win32process.GetWindowThreadProcessId(foreground)[1] == os.getpid():
+            try:
+                win32gui.SetForegroundWindow(hwnd)
+            except win32gui.error:
+                pass
+        # Re-read the game image after switching windows before sending any input.
+        return "Green detected. Focus Dofus to send F1."
+    keys = (win32con.VK_SHIFT, win32con.VK_CONTROL, win32con.VK_MENU,
+            win32con.VK_LWIN, win32con.VK_RWIN, win32con.VK_F1)
+    if any(win32api.GetAsyncKeyState(key) & 0x8000 for key in keys):
+        return "Green detected. Release F1 and modifier keys."
+    scan = win32api.MapVirtualKey(win32con.VK_F1, 0)
+    if not scan:
+        raise OSError("Windows could not map F1 to a scan code.")
+    if win32gui.GetForegroundWindow() != hwnd:
+        return "Green detected. Focus Dofus to send F1."
+    _send_key(scan, release=False)
+    try:
+        time.sleep(0.08)
+    finally:
+        _send_key(scan, release=True)
+    return None
+
+
+def _click_end_turn(hwnd, box, button):
+    """Click only a currently visible, uniquely identified end-turn button."""
+    def safe():
+        keys = (win32con.VK_LBUTTON, win32con.VK_RBUTTON, win32con.VK_MBUTTON,
+                win32con.VK_SHIFT, win32con.VK_CONTROL, win32con.VK_MENU,
+                win32con.VK_LWIN, win32con.VK_RWIN)
+        return (win32gui.GetForegroundWindow() == hwnd and _owns_button(hwnd, box, button)
+                and not any(win32api.GetAsyncKeyState(key) & 0x8000 for key in keys))
+
+    if not safe():
+        return False
+    frame = ImageGrab.grab(bbox=box, all_screens=True).convert("RGB")
+    if find_button(np.asarray(frame)) != button or not safe():
+        return False
+    x, y, w, h = button
+    left, top = box[0] + x, box[1] + y
+    point = left + w // 2, top + h // 2
+    previous = win32api.GetCursorPos()
+    win32api.SetCursorPos(point)
+    try:
+        time.sleep(0.04)
+        # The turn can change while the cursor is moving. Recheck after hover.
+        crop = ImageGrab.grab(bbox=(left, top, left+w, top+h), all_screens=True).convert("RGB")
+        rgb = np.asarray(crop)
+        if (cv2.countNonZero(_green_mask(rgb)) < w * h * 0.45 or not _matches_label(rgb)
+                or not safe() or win32api.GetCursorPos() != point):
+            return False
+        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+        try:
+            time.sleep(0.06)
+        finally:
+            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+        return True
+    finally:
+        if win32api.GetCursorPos() == point:
+            win32api.SetCursorPos(previous)
+
+
+class TurnWatcher:
+    def __init__(self):
+        self.window = None
+        self.sent_at = 0.0
+        self.clicked_at = None
+        self.triggered = None
+        self.inactive_frames = 0
+
+    def observe(self, hwnd, box, rgb):
+        if self.window != hwnd:
+            self.window = hwnd
+            self.triggered = None
+            self.inactive_frames = 0
+
+        if self.triggered is not None:
+            x, y, w, h = self.triggered
+            if x + w <= rgb.shape[1] and y + h <= rgb.shape[0]:
+                if not _owns_button(hwnd, box, self.triggered):
+                    self.inactive_frames = 0
+                    return None
+                if cv2.countNonZero(_green_mask(rgb[y:y+h, x:x+w])) >= w * h * 0.3:
+                    self.inactive_frames = 0
+                    return self.triggered
+        button = find_button(rgb)
+        if button is not None:
+            self.inactive_frames = 0
+            if self.triggered is not None:
+                self.triggered = button
+        elif self.triggered is not None:
+            self.inactive_frames += 1
+            if self.inactive_frames >= 2:
+                self.triggered = None
+        return button
 
 
 class AgentApp:
@@ -248,6 +303,8 @@ class AgentApp:
             self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.path = settings_path()
         self.config = self._load_config()
+        self.click_fallback = self.config.get("click_fallback", True)
+        self.fallback_var = tk.BooleanVar(master=self.root, value=self.click_fallback)
         self.network_config = None
         self.queue = queue.Queue()
         self.thread = None
@@ -256,8 +313,7 @@ class AgentApp:
         self.remote_running = False
         self.local_running = False
         self.local_stop = False
-        self.click_count = 0
-        self.recent_click_points = []
+        self.press_count = 0
         self.monitors = self._monitor_bounds()
         self.monitor_index = min(max(int(self.config.get("monitor_index", 0)), 0),
                                  max(len(self.monitors) - 1, 0))
@@ -270,7 +326,7 @@ class AgentApp:
         self.token_var = tk.StringVar(value=self.config.get("token", ""))
         self.name_var = tk.StringVar(value=self.config.get("name", os.environ.get("COMPUTERNAME", "Dofus PC")))
         self.area_var = tk.StringVar(value=self._area_text())
-        self.status_var = tk.StringVar(value=("Select the screen and button area, then click Start."
+        self.status_var = tk.StringVar(value=("Select the game screen and click Start."
                                               if local_mode else
                                               "Enter the controller IP and token, then connect."))
         self.color_var = tk.StringVar(value="Button color: waiting")
@@ -294,6 +350,7 @@ class AgentApp:
             "name": self.name_var.get().strip() or "Dofus PC",
             "area": list(self.area) if self.area else None,
             "monitor_index": self.monitor_index,
+            "click_fallback": self.click_fallback,
         })
         self.path.write_text(json.dumps(self.config, indent=2), encoding="utf-8")
 
@@ -362,9 +419,13 @@ class AgentApp:
                             highlightbackground=BORDER)
         area_box.pack(fill="x", padx=14, pady=(10, 12))
         tk.Label(area_box,
-                 text="On this PC, select the whole END OF TURN / FIN DE TOUR button, including its text but excluding nearby icons.",
+                 text="Keep Dofus in focus. F1 is pressed once when END OF TURN / FIN DE TOUR turns green. For multiple windows, mark the button to watch.",
                  bg=SOFT, fg=TEXT, font=("Segoe UI", 10), anchor="w",
                  wraplength=520, justify="left").pack(fill="x", padx=12, pady=(10, 5))
+        tk.Checkbutton(area_box, text="Click once if still green after F1", bg=SOFT, fg=TEXT,
+                       activebackground=SOFT, activeforeground=ACCENT, selectcolor=BG,
+                       variable=self.fallback_var, command=self._toggle_fallback,
+                       font=("Segoe UI", 10), highlightthickness=0).pack(anchor="w", padx=10, pady=(0, 4))
         tk.Label(area_box, textvariable=self.area_var, bg=SOFT, fg=ACCENT,
                  font=("Segoe UI", 10, "bold"), anchor="w").pack(
                      fill="x", padx=12, pady=(0, 8))
@@ -386,6 +447,11 @@ class AgentApp:
                                      fg=MUTED, font=("Segoe UI", 10),
                                      anchor="w", justify="left", wraplength=540)
         self.status_label.pack(fill="x", padx=14, pady=(8, 10))
+
+    def _toggle_fallback(self):
+        self.click_fallback = self.fallback_var.get()
+        self.config["click_fallback"] = self.click_fallback
+        self.path.write_text(json.dumps(self.config, indent=2), encoding="utf-8")
 
     def _field(self, parent, label, var, row, show=None, paste=False):
         row += 1
@@ -455,7 +521,7 @@ class AgentApp:
 
     def _choose_monitor(self, _event=None):
         self.monitor_index = self.monitor_menu.current()
-        self.status_var.set(f"Using {self._monitor_label(self.monitor_index)} for button selection.")
+        self.status_var.set(f"Watching {self._monitor_label(self.monitor_index)}.")
 
     @staticmethod
     def _button(parent, text, command, *, primary=False):
@@ -469,15 +535,13 @@ class AgentApp:
 
     def _area_text(self):
         if not self.area:
-            return "Button area: not selected on this PC"
+            return "Automatic detection on the selected screen"
         x1, y1, x2, y2 = map(int, self.area)
-        return f"Area: {x2 - x1} × {y2 - y1} px · click point is random inside this area"
+        return f"Area: {x2 - x1} × {y2 - y1} px · window selection saved"
 
     @staticmethod
     def _monitor_bounds():
         try:
-            import win32api
-
             monitors = [tuple(map(int, monitor[2]))
                         for monitor in win32api.EnumDisplayMonitors()]
             if monitors:
@@ -626,12 +690,6 @@ class AgentApp:
             self.status_var.set("Stop requested. The controller will also stop this device.")
 
     def start_local(self):
-        if not self.area:
-            self.status_var.set("Select the whole end-turn button area first.")
-            return
-        if not button_shape_looks_valid(self.area):
-            self.status_var.set("Selected area looks too small or narrow. Select the whole button.")
-            return
         self._save_config()
         with self.lock:
             self.local_running = True
@@ -668,139 +726,99 @@ class AgentApp:
         return data
 
     def _network_loop(self):
-        green_frames = 0
-        gray_frames = 0
-        clicked = False
-        focus_notice_sent = False
-        label_checked = False
-        label_matches = False
+        watcher = TurnWatcher()
+        ready = False
+        status = "Waiting for Start."
         while not self.closed.is_set():
-            status_notice = None
-            green = False
-            shape_valid = False
-            fraction = 0.0
-            color = None
-            image = None
             with self.lock:
-                running = self.local_running if self.local_mode else self.remote_running
-                local_stop = self.local_stop
                 area = self.area
-            ready = False
-            if area:
+                monitor_index = self.monitor_index
+                local_stop = self.local_stop
+                running = self.local_running
+
+            if not self.local_mode:
                 try:
-                    fraction, color, image = sample_button(area)
-                    green = fraction >= 0.45
-                    shape_valid = button_shape_looks_valid(area)
-                    ready = green and shape_valid
-                except Exception as error:
-                    self.queue.put(("status", f"Screen read failed: {error}"))
-
-            state = "Connected · stopped"
-            if running and not area:
-                state = "Button area not selected on this PC."
-            elif running:
-                state = "Monitoring button"
-            elif local_stop:
-                state = "Stopped locally"
-
-            payload = {
-                "device_id": self.config["device_id"],
-                "name": self.network_config["name"] if self.network_config else "Dofus PC",
-                "state": state,
-                "green": ready and label_matches,
-                "area_set": bool(area),
-                "clicks": self.click_count,
-                "local_stop": local_stop,
-            }
-            try:
-                if self.local_mode:
-                    new_running = self.local_running
-                else:
-                    reply = self._post(payload)
-                    new_running = bool(reply.get("running"))
+                    reply = self._post({
+                        "device_id": self.config["device_id"],
+                        "name": self.network_config["name"],
+                        "state": status,
+                        "green": ready,
+                        "area_set": bool(area),
+                        # Existing controllers read this counter as "clicks".
+                        "clicks": self.press_count,
+                        "local_stop": local_stop,
+                    })
+                    running = bool(reply.get("running"))
                     with self.lock:
-                        self.remote_running = new_running
-                        if local_stop and not new_running:
+                        self.remote_running = running
+                        if local_stop and not running:
                             self.local_stop = False
-                if not new_running:
-                    green_frames = gray_frames = 0
-                    clicked = False
-                    label_checked = label_matches = False
-                elif area:
-                    if ready:
-                        green_frames += 1
-                        gray_frames = 0
-                        if green_frames >= 3 and not clicked:
-                            if not label_checked:
-                                label_checked = True
-                                try:
-                                    label_matches, detected_text = button_text_matches(image)
-                                    if not label_matches:
-                                        status_notice = (
-                                            f"Green detected, but button text was not verified ({detected_text or 'no text'}). "
-                                            "Select the full button including its label."
-                                        )
-                                except Exception as error:
-                                    label_matches = False
-                                    status_notice = f"Button text check failed: {error}"
-                            if label_matches and focus_game_for_area(area):
-                                x1, y1, x2, y2 = map(int, area)
-                                target = random_click_target(area, self.recent_click_points)
-                                move_mouse_randomly(target)
-                                if self.local_mode and not self.local_running:
-                                    break
-                                pyautogui.click()
-                                self.recent_click_points.append(target)
-                                del self.recent_click_points[:-8]
-                                clicked = True
-                                focus_notice_sent = False
-                                self.click_count += 1
-                                status_notice = "Green button clicked. Waiting for it to turn gray."
-                            elif label_matches:
-                                focus_notice_sent = True
-                                status_notice = "Could not focus the Dofus window over the selected area. Check the game window and selection."
-                    else:
-                        gray_frames += 1
-                        green_frames = 0
-                        focus_notice_sent = False
-                        if gray_frames >= 4:
-                            clicked = False
-                            label_checked = label_matches = False
-                color_text = (f"GREEN {fraction:.0%}" if green
-                              else f"NOT GREEN {fraction:.0%}")
-                if green and not shape_valid:
-                    color_text += " · SELECT FULL BUTTON"
-                elif ready and label_checked:
-                    color_text += " · TEXT OK" if label_matches else " · TEXT NOT VERIFIED"
-                if color:
-                    color_text += f" · RGB {color}"
-                self.queue.put(("color", color_text, ready))
-                if self.local_mode and not new_running:
-                    self.queue.put(("color", "Monitoring stopped", False))
-                    self.queue.put(("status", "Local monitoring stopped."))
-                    break
-                if ready and label_checked and not label_matches:
-                    status_notice = status_notice or (
-                        "Button text was not verified. Reselect the entire button with its label."
-                    )
-                elif clicked:
-                    status_notice = status_notice or "Green button clicked. Waiting for it to turn gray."
-                self.queue.put(("status", status_notice or (
-                    "Local monitoring active." if new_running else
-                    "Connected. Waiting for remote Start command."
-                )))
+                except Exception as error:
+                    with self.lock:
+                        self.remote_running = False
+                        self.local_stop = True
+                    self.queue.put(("color", "Controller offline", False))
+                    self.queue.put(("status", f"Cannot reach controller: {error}"))
+                    self.closed.wait(0.5)
+                    continue
+
+            ready = False
+            if not running or local_stop:
+                watcher = TurnWatcher()
+                status = "Monitoring stopped." if self.local_mode else "Connected. Waiting for Start."
+                self.queue.put(("color", "Stopped", False))
+                self.queue.put(("status", status))
+                self.closed.wait(0.15)
+                continue
+
+            try:
+                monitors = self._monitor_bounds()
+                game = _game_window(monitors[monitor_index], area) if monitor_index < len(monitors) else None
+                if game is None:
+                    status = "Waiting for Dofus on this screen. For multiple windows, select the button area."
+                else:
+                    hwnd, box = game
+                    image = ImageGrab.grab(bbox=box, all_screens=True).convert("RGB")
+                    button = watcher.observe(hwnd, box, np.asarray(image))
+                    ready = button is not None and _owns_button(hwnd, box, button)
+                    status = "Waiting for the green end-turn button."
+                    if ready and watcher.triggered is None:
+                        with self.lock:
+                            active = self.local_running if self.local_mode else self.remote_running
+                            if (active and not self.local_stop and not self.closed.is_set()
+                                    and self.monitor_index == monitor_index and self.area == area
+                                    and _owns_button(hwnd, box, button)):
+                                waiting = _press_f1(hwnd)
+                                if waiting:
+                                    status = waiting
+                                else:
+                                    watcher.triggered = button
+                                    watcher.sent_at = time.monotonic()
+                                    watcher.clicked_at = None
+                                    self.press_count += 1
+                    if ready and watcher.triggered is not None:
+                        status = "F1 sent. Checking button color."
+                        now = time.monotonic()
+                        if watcher.clicked_at is not None:
+                            status = ("End-turn button clicked. Checking button color."
+                                      if now - watcher.clicked_at < 1.5 else
+                                      "Still green after F1 and one click. No further input this turn.")
+                        elif now - watcher.sent_at >= 1.5:
+                            status = "Still green after F1. Check the End Turn shortcut in Dofus."
+                            if self.click_fallback:
+                                status = "Waiting for the active game and a confirmed end-turn button."
+                                with self.lock:
+                                    active = self.local_running if self.local_mode else self.remote_running
+                                    if (active and not self.local_stop and not self.closed.is_set()
+                                            and self.monitor_index == monitor_index and self.area == area
+                                            and _click_end_turn(hwnd, box, button)):
+                                        watcher.clicked_at = time.monotonic()
+                                        status = "End-turn button clicked. Checking button color."
             except Exception as error:
-                with self.lock:
-                    self.remote_running = False
-                    self.local_stop = True
-                    if self.local_mode:
-                        self.local_running = False
-                green_frames = gray_frames = 0
-                clicked = False
-                self.queue.put(("color", "Screen read error" if self.local_mode else "Controller offline", False))
-                self.queue.put(("status", f"Screen watcher stopped: {error}" if self.local_mode
-                                else f"Cannot reach controller: {error}"))
-            self.closed.wait(0.15)
+                status = f"End-turn check failed: {error}"
+            self.queue.put(("color", "GREEN" if ready else "Waiting", ready))
+            self.queue.put(("status", status))
+            self.closed.wait(0.04 if self.local_mode else 0.08)
 
     def _drain_queue(self):
         try:

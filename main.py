@@ -453,8 +453,8 @@ class Hub:
             ("Claim All Zaaps", "Follow and track a Zaap route", "◎", self.show_claim_all_zaaps),
             ("Auto End Round", "Watch the end-turn button on this PC", "↻", self.show_auto_end_round),
             ("End Round Host", "Control end-turn guests over LAN", "⌘", lambda: self.show_auto_end_round("host")),
-            ("Skip Enutrosor Host", "Launch click sequences on LAN guests", "▸", self.show_skip_enutrosor),
-            ("Skip Enutrosor Guest", "Connect this PC to a sequence host", "⇄", lambda: self.show_skip_enutrosor("guest")),
+            ("Skip Enutrosor Host", "Start the dungeon cycle on LAN guests", "▸", self.show_skip_enutrosor),
+            ("Skip Enutrosor Guest", "Run the dungeon cycle on this PC", "⇄", lambda: self.show_skip_enutrosor("guest")),
         ))
         if "__compiled__" in globals():
             for parent in (self.sidebar, self.dashboard):
@@ -656,13 +656,16 @@ def _verify_compiled_build(crash_log):
         "VERSION", "assets/dofuloy.png", "assets/dofuloy.ico",
         "chasse/assets/flag.png", "auto_end_round/assets/fin_de_tour_reference.png",
         "claim_all_zaaps/routes.json",
+        "skip_enutrosor/Dofus_templates/inside_context.png",
     )
     try:
         for name in required:
             if not (ROOT / name).is_file():
                 raise FileNotFoundError(name)
         from chasse.app import App
+        from skip_enutrosor.cycle import load_templates
 
+        load_templates()
         root = tk.Tk()
         try:
             root.withdraw()
@@ -680,7 +683,7 @@ def _verify_compiled_build(crash_log):
                 raise RuntimeError("Chasse did not render its capture controls.")
         finally:
             root.destroy()
-    except Exception:
+    except (Exception, SystemExit):
         traceback.print_exc(file=crash_log)
         return 1
     return 0

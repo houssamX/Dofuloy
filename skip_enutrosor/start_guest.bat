@@ -12,5 +12,5 @@ if errorlevel 1 (
   powershell -NoProfile -Command "Start-Process -FilePath $env:SKIP_ENUTROSOR_LAUNCHER -Verb RunAs"
   exit /b
 )
-".venv\Scripts\python.exe" "skip_enutrosor\guest.py"
+".venv\Scripts\python.exe" -m skip_enutrosor.guest
 if errorlevel 1 pause

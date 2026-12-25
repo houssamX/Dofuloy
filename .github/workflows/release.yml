@@ -39,6 +39,7 @@ jobs:
             --include-data-files=VERSION=VERSION `
             --include-data-files=assets/dofuloy.png=assets/dofuloy.png `
             --include-data-files=assets/dofuloy.ico=assets/dofuloy.ico `
+            --include-data-dir=skip_enutrosor/Dofus_templates=skip_enutrosor/Dofus_templates `
             --include-data-dir=chasse/assets=chasse/assets `
             --include-data-dir=auto_end_round/assets=auto_end_round/assets `
             --include-data-files=claim_all_zaaps/routes.json=claim_all_zaaps/routes.json `
