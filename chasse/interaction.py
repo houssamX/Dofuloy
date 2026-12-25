@@ -1,6 +1,7 @@
 import json, math, random
 from pathlib import Path
-from PIL import Image
+from statistics import correlation
+from PIL import Image, ImageOps
 
 
 def saved_points(path, window_size):
@@ -80,20 +81,22 @@ def _validated_blue(r, g, b):
 
 
 def pin_mask(image, validated=False):
-    return {
-        (x, y)
-        for y in range(image.height)
-        for x in range(image.width)
-        if (
-            lambda r, g, b: (min(r, g, b) > 175 and max(r, g, b) - min(r, g, b) < 65)
-            or (r > 185 and g > 135 and b < 135)
-            or (validated and _validated_blue(r, g, b))
-        )(*image.getpixel((x, y))[:3])
-    }
+    mask = set()
+    pixels = image.load()
+    for y in range(image.height):
+        for x in range(image.width):
+            r, g, b = pixels[x, y][:3]
+            if (
+                (r > 175 and g > 175 and b > 175 and max(r, g, b) - min(r, g, b) < 65)
+                or (r > 185 and g > 135 and b < 135)
+                or (validated and _validated_blue(r, g, b))
+            ):
+                mask.add((x, y))
+    return mask
 
 
-def _silhouette(reference, w, h, resample=Image.Resampling.NEAREST):
-    """Template foreground, trimmed to its own bounds and resized to w x h."""
+def _trim_pin(reference):
+    """Trim the surrounding panel to the bounds of the bright pin pixels."""
     ref = pin_mask(reference)
     box = (
         min(x for x, y in ref),
@@ -101,7 +104,7 @@ def _silhouette(reference, w, h, resample=Image.Resampling.NEAREST):
         max(x for x, y in ref) + 1,
         max(y for x, y in ref) + 1,
     )
-    return pin_mask(reference.crop(box).resize((w, h), resample))
+    return reference.crop(box)
 
 
 def _on_dark_panel(image, x1, y1, x2, y2):
@@ -115,19 +118,7 @@ def _on_dark_panel(image, x1, y1, x2, y2):
     return bool(ring) and sum(max(c[:3]) < 95 for c in ring) >= 0.85 * len(ring)
 
 
-def detect_flags(image, confirmed):
-    """Find the white pin to click: `confirmed` placed pins, then exactly one white.
-
-    A placed pin is yellow, or blue once the game has marked the flag VALIDÉ.
-    """
-    template = Image.open(Path(__file__).parent / "assets/flag.png").convert("RGB")
-    yellow_template = Image.open(
-        Path(__file__).parent / "assets/flag_yellow.png"
-    ).convert("RGB")
-    image = image.convert("RGB")
-    mask = pin_mask(image, validated=True)
-    found = []
-    rescaled_white = []
+def _components(mask):
     while mask:
         seed = mask.pop()
         todo = [seed]
@@ -145,43 +136,75 @@ def detect_flags(image, confirmed):
         x2 = max(x for x, y in comp) + 1
         y1 = min(y for x, y in comp)
         y2 = max(y for x, y in comp) + 1
+        yield comp, (x1, y1, x2, y2)
+
+
+def _clear_pin_sides(image, box):
+    """Check the gaps between the pin, its status badge and the panel edge."""
+    x1, y1, x2, y2 = box
+    gap = (x2 - x1) // 2
+    if x1 < gap or x2 + gap > image.width:
+        return False
+    left = image.crop((x1 - gap, y1, x1 - 1, y2))
+    right = image.crop((x2 + 1, y1, x2 + gap, y2))
+    return all(side.convert("L").getextrema()[1] <= 160 for side in (left, right))
+
+
+def _has_pin_core(patch):
+    """A pin has a dark opening above a filled base, unlike a hollow oval."""
+    hole = patch.crop((3, 3, 6, 6)).tobytes()
+    base = patch.crop((3, 7, 6, 10)).tobytes()
+    return sum(base) - sum(hole) >= 65 * len(hole)
+
+
+def _scaled_pins(image, template, yellow_template):
+    """Recover antialiased pins from brightness, retaining their color and hollow core."""
+    gray = image.convert("L")
+    # All three pins have a bright green channel, even along blended edges.
+    mask = {
+        (index % image.width, index // image.width)
+        for index, value in enumerate(image.getchannel("G").tobytes())
+        if value > 125
+    }
+    # Normalize both templates to the white pin's 9 x 12 pixels plus a dark rim.
+    references = []
+    for ref in (template, yellow_template):
+        pin = ref.convert("L").resize((9, 12), Image.Resampling.BILINEAR)
+        references.append(ImageOps.expand(pin, 2, fill=48).tobytes())
+
+    for comp, box in _components(mask):
+        x1, y1, x2, y2 = box
         w, h = x2 - x1, y2 - y1
-        # On a small game window (about 1366 px wide) a pin is only 6 x 8 px.
-        small = h == 8
-        if not (6 <= w <= 20 and 8 <= h <= 26 and 0.45 < w / h < 0.95):
+        if not (6 <= w <= 20 and 7 <= h <= 26 and 0.55 <= w / h <= 1):
+            continue
+        if not _on_dark_panel(image, x1 - 1, y1 - 1, x2 + 1, y2 + 1):
+            continue
+        if not _clear_pin_sides(image, box):
+            continue
+        dx, dy = 2 * w / 9, 2 * h / 12
+        if x1 < dx or y1 < dy or x2 + dx > image.width or y2 + dy > image.height:
+            continue
+        patch = gray.resize(
+            (13, 16), Image.Resampling.BILINEAR, (x1 - dx, y1 - dy, x2 + dx, y2 + dy)
+        )
+        if not _has_pin_core(patch.crop((2, 2, 11, 14))):
+            continue
+        shades = patch.tobytes()
+        score = max(correlation(shades, ref) for ref in references)
+        if score < 0.80:
             continue
         pixels = [image.getpixel(p) for p in comp]
-        blue = sum(_validated_blue(*c) for c in pixels) > len(comp) * 0.5
-        yellow = not blue and sum(c[2] < 135 for c in pixels) > len(comp) * 0.5
-        actual = {(x - x1, y - y1) for x, y in comp}
-
-        def match(reference, resample=Image.Resampling.NEAREST):
-            target = _silhouette(reference, w, h, resample)
-            return len(actual & target) / len(actual | target)
-
-        if blue or small:
-            # No dedicated template: a blue pin, and any pin at the small size,
-            # may match either reference silhouette.
-            score = max(match(template), match(yellow_template))
-        else:
-            score = match(yellow_template if yellow else template)
-        # Yellow pins can lose a rim pixel at the current game UI scale.
-        # Keep count, spacing, alignment and color-order checks below.
-        threshold = 0.74 if small or not (yellow or blue) else 0.72
-        cx = round((x1 + x2 - 1) / 2)
-        cy = round((y1 + y2 - 1) / 2)
-        if score < threshold:
-            # A scaled white pin can draw a different edge at the same size.
-            # Keep the original threshold and only use this mask in a known column.
-            if confirmed and not (yellow or blue) and _on_dark_panel(image, x1, y1, x2, y2):
-                scaled_score = match(template, Image.Resampling.LANCZOS)
-                if scaled_score >= threshold:
-                    rescaled_white.append((cx, cy, False, scaled_score))
+        placed = sum(
+            _validated_blue(r, g, b) or (r > 185 and g > 135 and b < 135)
+            for r, g, b in pixels
+        )
+        white = sum(max(p) - min(p) < 45 for p in pixels)
+        if max(placed, white) <= len(comp) / 2:
             continue
-        # So few pixels say little about shape: also require the panel background.
-        if small and not _on_dark_panel(image, x1, y1, x2, y2):
-            continue
-        found.append((cx, cy, yellow or blue, score))
+        yield round((x1 + x2 - 1) / 2), round((y1 + y2 - 1) / 2), placed > white, score
+
+
+def _flag_columns(found, confirmed):
     groups = []
     for item in sorted(found, key=lambda f: f[1]):
         group = next((g for g in groups if abs(g[0][0] - item[0]) <= 4), None)
@@ -198,19 +221,67 @@ def detect_flags(image, confirmed):
         if not all(p[2] for p in g[:-1]) or g[-1][2]:
             continue
         valid.append(g)
-    if not valid and rescaled_white:
-        scaled_groups = []
-        for group in groups:
-            if len(group) != confirmed or not all(pin[2] for pin in group):
-                continue
-            if not all(16 <= b[1] - a[1] <= 45 for a, b in zip(group, group[1:])):
-                continue
-            x, y = group[-1][:2]
-            for candidate in rescaled_white:
-                if abs(candidate[0] - x) <= 4 and 16 <= candidate[1] - y <= 45:
-                    scaled_groups.append(group + [candidate])
-        if len(scaled_groups) == 1:
-            valid = scaled_groups
+    return valid
+
+
+def detect_flags(image, confirmed):
+    """Find the white pin to click: `confirmed` placed pins, then exactly one white.
+
+    A placed pin is yellow, or blue once the game has marked the flag VALIDÉ.
+    """
+    template = Image.open(Path(__file__).parent / "assets/flag.png").convert("RGB")
+    yellow_template = Image.open(
+        Path(__file__).parent / "assets/flag_yellow.png"
+    ).convert("RGB")
+    template = _trim_pin(template)
+    yellow_template = _trim_pin(yellow_template)
+    image = image.convert("RGB")
+    mask = pin_mask(image, validated=True)
+    found = []
+    for comp, box in _components(mask):
+        x1, y1, x2, y2 = box
+        w, h = x2 - x1, y2 - y1
+        # On a small game window (about 1366 px wide) a pin is only 6 x 8 px.
+        small = h == 8
+        if not (6 <= w <= 20 and 8 <= h <= 26 and 0.45 < w / h < 0.95):
+            continue
+        pixels = [image.getpixel(p) for p in comp]
+        blue = sum(_validated_blue(*c) for c in pixels) > len(comp) * 0.5
+        yellow = not blue and sum(c[2] < 135 for c in pixels) > len(comp) * 0.5
+        actual = {(x - x1, y - y1) for x, y in comp}
+
+        def match(reference):
+            target = pin_mask(reference.resize((w, h), Image.Resampling.NEAREST))
+            return len(actual & target) / len(actual | target)
+
+        if blue or small:
+            # No dedicated template: a blue pin, and any pin at the small size,
+            # may match either reference silhouette.
+            score = max(match(template), match(yellow_template))
+        else:
+            score = match(yellow_template if yellow else template)
+        # Yellow pins can lose a rim pixel at the current game UI scale.
+        # Keep count, spacing, alignment and color-order checks below.
+        threshold = 0.74 if small or not (yellow or blue) else 0.72
+        cx = round((x1 + x2 - 1) / 2)
+        cy = round((y1 + y2 - 1) / 2)
+        if score < threshold or (small and not _on_dark_panel(image, x1, y1, x2, y2)):
+            continue
+        patch = image.crop(box).convert("L").resize((9, 12), Image.Resampling.BILINEAR)
+        if _has_pin_core(patch) and _clear_pin_sides(image, box):
+            found.append((cx, cy, yellow or blue, score))
+
+    valid = _flag_columns(found, confirmed)
+    if not valid:
+        # Keep every existing detection, including conflicts. A faint pin can
+        # complete a column but must never replace a pin or pick between columns.
+        for pin in _scaled_pins(image, template, yellow_template):
+            cx, cy = pin[:2]
+            if not any(abs(x - cx) <= 2 and abs(y - cy) <= 2 for x, y, _, _ in found):
+                found.append(pin)
+        recovered = _flag_columns(found, confirmed)
+        if len(recovered) == 1:
+            valid = recovered
 
     # Ignore a weaker UI lookalike only with a clear confidence margin.
     if len(valid) > 1:
