@@ -7,6 +7,7 @@ from ctypes import wintypes as W
 from pathlib import Path
 import time, math, random
 from threading import Lock
+from concurrent.futures import ThreadPoolExecutor
 
 from chasse.interaction import curved_path
 
@@ -35,7 +36,7 @@ EXIT_ACTIONS = ("sortir", "exit_npc")
 ENTRY_ACTIONS = ("yes", "key", "entry_npc", "door")
 NAMES = (*POPUPS, *EXIT_ACTIONS, *ENTRY_ACTIONS, "inside")
 THRESHOLD = 0.91
-POLL_INTERVAL = 0.03
+POLL_INTERVAL = 0.02
 CLICK_HOLD = 0.02
 GAME = None
 STOP = None
@@ -128,26 +129,42 @@ def screenshot(on_frame=None):
 COARSE_SCALES = tuple(range(65, 156, 5)) + (111,)
 
 
+# OpenCV releases the GIL during matching. Keep input and stop checks on
+# the cycle thread and combine the scores in the original scale order.
+_MATCHERS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="SkipMatch")
+
+
+def _scale_peaks(preview, pattern, reduction, percent, size):
+    sw, sh = size
+    small = cv2.resize(pattern, size, interpolation=cv2.INTER_AREA)
+    heat = cv2.matchTemplate(preview, small, cv2.TM_CCOEFF_NORMED)
+    peaks = []
+    for _ in range(2):
+        _, score, _, (x, y) = cv2.minMaxLoc(heat)
+        if score < 0.40 or not math.isfinite(score):
+            break
+        peaks.append((score, percent, (x + sw / 2) * reduction, (y + sh / 2) * reduction))
+        cv2.rectangle(heat, (x - sw // 2, y - sh // 2), (x + sw // 2, y + sh // 2), -1, -1)
+    return peaks
+
+
 def _candidates(preview, pattern, reduction):
     h, w = pattern.shape
-    peaks = []
     sizes = set()
+    tasks = []
+    check()
     for percent in COARSE_SCALES:
-        check()
         scale = percent / (100 * reduction)
         size = round(w * scale), round(h * scale)
         sw, sh = size
         if size in sizes or sw > preview.shape[1] or sh > preview.shape[0] or min(size) < 3:
             continue
         sizes.add(size)
-        small = cv2.resize(pattern, size, interpolation=cv2.INTER_AREA)
-        heat = cv2.matchTemplate(preview, small, cv2.TM_CCOEFF_NORMED)
-        for _ in range(2):
-            _, score, _, (x, y) = cv2.minMaxLoc(heat)
-            if score < 0.40 or not math.isfinite(score):
-                break
-            peaks.append((score, percent, (x + sw / 2) * reduction, (y + sh / 2) * reduction))
-            cv2.rectangle(heat, (x - sw // 2, y - sh // 2), (x + sw // 2, y + sh // 2), -1, -1)
+        tasks.append(_MATCHERS.submit(_scale_peaks, preview, pattern, reduction, percent, size))
+    peaks = []
+    for task in tasks:
+        check()
+        peaks.extend(task.result())
 
     # Nearby scales typically give many matches for the same object.
     centers = []
@@ -411,25 +428,38 @@ def _patterns(templates, name, kind):
     return (base,) if alt is None else (base, alt)
 
 
-def _locate_original(frame, pattern, checkpoint=None):
-    """The standalone script matches full templates at native resolution."""
-    hits = []
+def _native_hits(frame, pattern, scale):
     h, w = pattern.shape
-    for scale in (0.65, 0.75, 0.85, 0.95, 1.00, 1.05, 1.15, 1.25, 1.35, 1.45, 1.55):
+    sw, sh = round(w * scale), round(h * scale)
+    if sw < 8 or sh < 8 or sw > frame.shape[1] or sh > frame.shape[0]:
+        return []
+    method = cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR
+    part = cv2.resize(pattern, (sw, sh), interpolation=method)
+    heat = cv2.matchTemplate(frame, part, cv2.TM_CCOEFF_NORMED)
+    hits = []
+    for _ in range(2):
+        _, score, _, (x, y) = cv2.minMaxLoc(heat)
+        if not math.isfinite(score) or score < THRESHOLD:
+            break
+        hits.append((score, x, y, sw, sh))
+        cv2.rectangle(heat, (x - sw//2, y - sh//2), (x + sw//2, y + sh//2), -1, -1)
+    return hits
+
+
+def _locate_original(frame, pattern, checkpoint=None):
+    """Limit simultaneous full-resolution heat maps on large displays."""
+    scales = (0.65, 0.75, 0.85, 0.95, 1.00, 1.05, 1.15, 1.25, 1.35, 1.45, 1.55)
+    batch_size = max(1, min(3, 7_000_000 // frame.size))
+    hits = []
+    for start in range(0, len(scales), batch_size):
         check()
-        if checkpoint:
-            checkpoint()
-        sw, sh = round(w * scale), round(h * scale)
-        if sw < 8 or sh < 8 or sw > frame.shape[1] or sh > frame.shape[0]:
-            continue
-        part = cv2.resize(pattern, (sw, sh), interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
-        heat = cv2.matchTemplate(frame, part, cv2.TM_CCOEFF_NORMED)
-        for _ in range(2):
-            _, score, _, (x, y) = cv2.minMaxLoc(heat)
-            if not math.isfinite(score) or score < THRESHOLD:
-                break
-            hits.append((score, x, y, sw, sh))
-            cv2.rectangle(heat, (max(0, x-sw//2), max(0, y-sh//2)), (min(heat.shape[1]-1, x+sw//2), min(heat.shape[0]-1, y+sh//2)), -1, -1)
+        tasks = [_MATCHERS.submit(_native_hits, frame, pattern, scale)
+                 for scale in scales[start:start + batch_size]]
+        for task in tasks:
+            check()
+            if checkpoint:
+                checkpoint()
+            hits.extend(task.result())
     if not hits:
         return None
     hits.sort(reverse=True)
@@ -659,7 +689,10 @@ def move_cursor(tx, ty, *, correction=False):
         return
     # Keep the Chasse curve, with a shorter duration for the dungeon sequence.
     path = curved_path(start, (tx, ty))
-    duration = min(0.10 if correction else 0.30, sum(step[2] for step in path) * 0.55)
+    distance = math.dist(start, (tx, ty))
+    duration = min(0.11, 0.035 + distance / 15000)
+    if correction:
+        duration = min(duration, 0.04)
     started = time.monotonic()
     for i, (x, y, _) in enumerate(path, 1):
         # End on the target without sleeping between arrival and the click.
