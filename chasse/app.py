@@ -98,6 +98,8 @@ class App:
             self.embedded = True if embedded is None else embedded
         self.q = queue.Queue()
         self.lock = threading.RLock()
+        self.map_positions = {}
+        self.auto_start = None
         self.stop = threading.Event()
         self.stop.set()
         self.worker = None
@@ -118,6 +120,8 @@ class App:
         self.flow = tk.StringVar(master=self.root)
         self.x = tk.StringVar(master=self.root, value="")
         self.y = tk.StringVar(master=self.root, value="")
+        self.x.trace_add("write", self._start_edited)
+        self.y.trace_add("write", self._start_edited)
         self.total = tk.StringVar(master=self.root, value="4")
         self.tesseract = tk.StringVar(
             master=self.root,
@@ -583,16 +587,18 @@ class App:
             raise InterruptedError("Stopped during action delay")
         self.check()
 
-    def focus(self):
+    def focus(self, *, reuse=False):
         self.check()
+        if reuse and win32gui.GetForegroundWindow() == self.hwnd:
+            return
         win32gui.SetForegroundWindow(self.hwnd)
         self.stop.wait(0.25)
         self.check()
         if win32gui.GetForegroundWindow() != self.hwnd:
             raise Invalid("Could not focus selected Dofus window")
 
-    def click(self, point, label, before_click=None):
-        self.focus()
+    def click(self, point, label, before_click=None, *, quick=False):
+        self.focus(reuse=quick)
         left, top, right, bottom = self.rect
         x = left + point[0]
         y = top + point[1]
@@ -601,10 +607,10 @@ class App:
         if win32gui.GetAncestor(win32gui.WindowFromPoint((x, y)), 2) != self.hwnd:
             raise Invalid("Another window covers click target")
         capture_region(region=(left, top, right - left, bottom - top)).save(
-            LOGS / f"{time.time_ns()}_{label}.png"
+            LOGS / f"{time.time_ns()}_{label}.png", compress_level=1 if quick else 6
         )
         self.check()
-        self.move_mouse((x, y))
+        self.move_mouse((x, y), quick=quick)
         self.check()
         if (
             win32gui.GetForegroundWindow() != self.hwnd
@@ -615,10 +621,15 @@ class App:
             before_click()
         pg.click()
 
-    def move_mouse(self, target):
-        for x, y, delay in curved_path(tuple(pg.position()), target):
+    def move_mouse(self, target, *, quick=False):
+        path = curved_path(tuple(pg.position()), target)
+        started = time.monotonic()
+        for index, (x, y, delay) in enumerate(path, 1):
             self.check()
             pg.moveTo(x, y, _pause=False)
+            if quick:
+                # Avoid accumulating timer overshoot across the curve on Windows.
+                delay = max(0, started + 0.12 * index / len(path) - time.monotonic())
             if self.stop.wait(delay):
                 raise InterruptedError("Stopped during mouse movement")
 
@@ -637,36 +648,68 @@ class App:
         self.log(f"FLAGS AUTO confirmed={len(h.flags)} rows={rows}")
         return (x1 + point[0], y1 + point[1])
 
-    def travel(self, x, y):
-        self.click(chat_target(self.points), "chat")
-        self.action_delay("before paste")
-        self.focus()
-        paste_text(f"/travel {x} {y}", check=self.check)
-        self.action_delay("before Enter", 0.5, 1.0)
+    def travel(self, x, y, *, phorreur=False):
+        self.click(chat_target(self.points), "chat", quick=phorreur)
+        if phorreur:
+            self.action_delay("before paste", 0.08, 0.15)
+        else:
+            self.action_delay("before paste")
+        self.focus(reuse=phorreur)
+
+        def check_input():
+            self.check()
+            if phorreur and win32gui.GetForegroundWindow() != self.hwnd:
+                raise Invalid("Game lost focus while entering travel command")
+
+        paste_text(f"/travel {x} {y}", check=check_input, quick=phorreur)
+        if phorreur:
+            self.action_delay("before Enter", 0.08, 0.15)
+        else:
+            self.action_delay("before Enter", 0.5, 1.0)
+        check_input()
         sent = time.monotonic()
         pg.press("enter")
         self.log(f"TRAVEL {x} {y}")
         return sent
 
+    def _lookup(self, endpoint, params):
+        """Retry only read-only DofusDB requests, never game inputs."""
+        timeouts = (5, 8, 10, 10)
+        for attempt, timeout in enumerate(timeouts, 1):
+            self.check()
+            try:
+                response = self.db.get(
+                    API + endpoint, params=params, headers=API_HEADERS, timeout=(timeout, 15)
+                )
+                response.raise_for_status()
+                self.check()
+                return response.json()
+            except requests.exceptions.SSLError:
+                raise
+            except requests.HTTPError as error:
+                status = error.response.status_code
+                if status not in (408, 500, 502, 503, 504):
+                    raise
+                reason = f"HTTP {status}"
+            except (requests.Timeout, requests.ConnectionError,
+                    requests.exceptions.ChunkedEncodingError) as error:
+                reason = type(error).__name__
+            self.check()
+            if attempt == len(timeouts):
+                raise Invalid(f"DofusDB {endpoint} unavailable after {attempt} attempts ({reason})")
+            delay = 2 ** (attempt - 1)
+            self.log(f"DofusDB {endpoint}: {reason}. Retry {attempt + 1}/{len(timeouts)} in {delay}s.")
+            if self.stop.wait(delay):
+                raise InterruptedError("Stopped")
+
     def api(self, x, y, direction, poi):
         rows = []
         skip = 0
         for _ in range(10):
-            self.check()
-            response = requests.get(
-                API + "/treasure-hunt",
-                params=dict(
-                    x=x,
-                    y=y,
-                    direction=direction,
-                    lang="fr",
-                    **{"$limit": 50, "$skip": skip},
-                ),
-                headers=API_HEADERS,
-                timeout=(5, 15),
-            )
-            response.raise_for_status()
-            data = response.json()
+            data = self._lookup("/treasure-hunt", {
+                "x": x, "y": y, "direction": direction, "lang": "fr",
+                "$limit": 50, "$skip": skip,
+            })
             part = data.get("data")
             if not isinstance(part, list):
                 raise Invalid("Unexpected API response")
@@ -681,14 +724,13 @@ class App:
 
     def map_position(self, mid):
         self.check()
-        response = requests.get(
-            API + "/map-positions",
-            params={"id": mid, "$limit": 2},
-            headers=API_HEADERS,
-            timeout=(5, 15),
-        )
-        response.raise_for_status()
-        return position(response.json(), mid)
+        if mid not in self.map_positions:
+            data = self._lookup("/map-positions", {"id": mid, "$limit": 2})
+            self.map_positions[mid] = position(data, mid)
+        return self.map_positions[mid]
+
+    def _start_edited(self, *_):
+        self.auto_start = None
 
     def start_position(self, anchor, x, y):
         """Coordinates of the start map, from its id in the hunt packet.
@@ -713,7 +755,7 @@ class App:
                 f"Typed Start X/Y [{x},{y}] differ from the hunt's start map "
                 f"[{found[0]},{found[1]}]; using the hunt's."
             )
-        self.q.put(("xy", found))
+        self.q.put(("xy", (anchor, found)))
         return found
 
     def find_phorreur(self, flow, expected, anchor, x, y, npc, direction):
@@ -734,7 +776,7 @@ class App:
                 raise Invalid("Unexpected movement during Phorreur search")
             x, y = x + dx, y + dy
             self.log(f"Phorreur {npc} | {step}/11 | [{x},{y}]")
-            sent = self.travel(x, y)
+            sent = self.travel(x, y, phorreur=True)
 
             def arrived():
                 st = current()
@@ -818,6 +860,11 @@ class App:
                 raise Invalid("Activate chasse while capture is ON. Waiting for a hunt message.")
             if s["hunt"].combat:
                 raise Invalid("COMBAT reached. No automatic action.")
+            anchor = s["hunt"].flags[-1] if s["hunt"].flags else s["hunt"].start
+            if self.auto_start is not None and self.auto_start != anchor:
+                self.x.set("")
+                self.y.set("")
+                x = y = None
             total = s["hunt"].total
             if total is None:
                 # Older packet layout: fall back to the Stages box.
@@ -843,6 +890,7 @@ class App:
 
     def await_start(self, flow, x, y, total, initial):
         """Find the start position, travel there if needed, never start before map confirmation."""
+        self.db = requests.Session()
         try:
             anchor = initial.flags[-1] if initial.flags else initial.start
 
@@ -882,6 +930,7 @@ class App:
             logging.info(traceback.format_exc())
         finally:
             self.stop.set()
+            self.db.close()
 
     def run(self, flow, x, y, total, initial):
         try:
@@ -948,8 +997,9 @@ class App:
                         f"TARGET clue={poi}, direction={direction}, map={mid}, xy={xx},{yy}"
                     )
                     # API lookup may take time; recheck hunt immediately before action.
-                    if self.snapshot(flow)["hunt"].signature() != expected:
-                        raise Invalid("Hunt changed during API request")
+                    latest = self.snapshot(flow)
+                    if latest["hunt"].signature() != expected or latest.get("map") != s["map"]:
+                        raise Invalid("Hunt or map changed during API request")
                     sent = time.monotonic()
                     self.travel(xx, yy)
 
@@ -1031,8 +1081,10 @@ class App:
                     except Exception as e:
                         self.log(str(e))
                 elif kind == "xy":
-                    self.x.set(str(value[0]))
-                    self.y.set(str(value[1]))
+                    anchor, coordinates = value
+                    self.x.set(str(coordinates[0]))
+                    self.y.set(str(coordinates[1]))
+                    self.auto_start = anchor
                 else:
                     self.status.set(value)
                     self.text.configure(state="normal")

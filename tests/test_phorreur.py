@@ -3,6 +3,8 @@
 from dataclasses import replace
 import time
 import unittest
+
+import requests
 from unittest.mock import Mock, call
 
 from chasse.app import App
@@ -37,6 +39,56 @@ class DecoderTests(unittest.TestCase):
             map_has_phorreur(b"", 2673)
 
 
+class LookupTests(unittest.TestCase):
+    def setUp(self):
+        self.app = App.__new__(App)
+        self.app.db = Mock()
+        self.app.map_positions = {}
+        self.app.check = Mock()
+        self.app.log = Mock()
+        self.app.stop = Mock()
+        self.app.stop.wait.return_value = False
+
+    def test_map_timeout_then_cache(self):
+        response = Mock()
+        response.json.return_value = {"data": [{"id": 155666, "posX": -48, "posY": 18}]}
+        self.app.db.get.side_effect = [requests.ConnectTimeout(), response]
+        for _ in range(2):
+            self.assertEqual(self.app.map_position(155666), (-48, 18))
+        self.assertEqual(self.app.db.get.call_count, 2)
+
+    def test_retry_only_failed_page(self):
+        first, second = Mock(), Mock()
+        first.json.return_value = {"total": 2, "data": [{"id": 1}]}
+        second.json.return_value = {"total": 2, "data": [
+            {"id": 2, "posX": -23, "posY": -16, "pois": [{"id": 12}]}]}
+        self.app.db.get.side_effect = [first, requests.ConnectTimeout(), second]
+        self.assertEqual(self.app.api(-22, -16, 4, 12), (2, -23, -16))
+        self.assertEqual([c.kwargs["params"]["$skip"] for c in self.app.db.get.call_args_list],
+                         [0, 1, 1])
+
+    def test_stop_interrupts_backoff(self):
+        self.app.db.get.side_effect = requests.ReadTimeout()
+        self.app.stop.wait.return_value = True
+        with self.assertRaises(InterruptedError):
+            self.app.map_position(5)
+        self.app.db.get.assert_called_once()
+
+    def test_bounded_retries(self):
+        self.app.db.get.side_effect = requests.ConnectTimeout()
+        with self.assertRaisesRegex(Invalid, "4 attempts"):
+            self.app.map_position(3)
+        self.assertEqual(self.app.stop.wait.call_args_list, [call(1), call(2), call(4)])
+        self.assertFalse(self.app.map_positions)
+
+    def test_missing_clue_is_not_retried(self):
+        self.app.db.get.return_value.raise_for_status.side_effect = requests.HTTPError(
+            response=Mock(status_code=404))
+        with self.assertRaises(requests.HTTPError):
+            self.app.api(1, 2, 4, 3)
+        self.app.db.get.assert_called_once()
+
+
 class SearchTests(unittest.TestCase):
     def setUp(self):
         app = self.app = App.__new__(App)
@@ -54,7 +106,7 @@ class SearchTests(unittest.TestCase):
         app.auto_flag = Mock(return_value=(50, 70))
         app.click = Mock()
 
-    def move(self, x, y):
+    def move(self, x, y, *, phorreur=False):
         mid = 11 - x
         sent = time.monotonic()
         self.state.update(map=mid, entered=mid, entered_at=sent + 1, map_at=sent + 2,
@@ -83,7 +135,9 @@ class SearchTests(unittest.TestCase):
         app.click.side_effect = click
         app.run("flow", 10, 5, 4, HUNT)
         app.await_manual_clue.assert_not_called()
-        self.assertEqual(app.travel.call_args_list, [call(9, 5), call(8, 5), call(7, 5)])
+        self.assertEqual(app.travel.call_args_list, [
+            call(9, 5, phorreur=True), call(8, 5, phorreur=True), call(7, 5),
+        ])
         app.api.assert_called_once_with(8, 5, 4, 900)
         self.assertEqual([c.args[1] for c in app.click.call_args_list],
                          ["flag", "flag", "validate"])
@@ -104,7 +158,7 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(self.search(), (3, 8, 5))
 
     def test_no_guess_after_limit(self):
-        def no_match(x, y):
+        def no_match(x, y, *, phorreur):
             sent = self.move(x, y)
             self.state.update(map_body=OTHER)
             return sent
@@ -126,7 +180,7 @@ class SearchTests(unittest.TestCase):
         self.app.travel.assert_called_once()
 
     def test_stop_during_travel_prevents_flag_and_next_move(self):
-        def travel(x, y):
+        def travel(x, y, *, phorreur):
             self.app.check.side_effect = InterruptedError("Stopped")
             return self.move(x, y)
 

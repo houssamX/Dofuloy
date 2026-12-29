@@ -92,7 +92,7 @@ class ConnectionTests(unittest.TestCase):
         initial = state["hunt"]
         self.assertEqual((initial.stage, initial.steps, initial.total), (0, 2, 4))
 
-        def travel(x, y):
+        def travel(x, y, *, phorreur=False):
             # Maps 2 and 3 have different NPCs. Map 4 is the ordinary clue.
             mid = {9: 2, 8: 3, 7: 4}[x]
             actor = {2: "7207 1a05 1a03 08f214", 3: "7207 1a05 1a03 08f114", 4: ""}[mid]
@@ -124,7 +124,9 @@ class ConnectionTests(unittest.TestCase):
         app.api = Mock(return_value=(4, 7, 5))
         app.run(self.flow, 10, 5, 4, initial)
         app.await_manual_clue.assert_not_called()
-        self.assertEqual(app.travel.call_args_list, [call(9, 5), call(8, 5), call(7, 5)])
+        self.assertEqual(app.travel.call_args_list, [
+            call(9, 5, phorreur=True), call(8, 5, phorreur=True), call(7, 5),
+        ])
         app.api.assert_called_once_with(8, 5, 6, 900)
         self.assertEqual([c.args[1] for c in app.click.call_args_list],
                          ["flag", "flag", "validate"])
